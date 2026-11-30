@@ -328,8 +328,9 @@ class AOWorkflowRunner:
 
             raise AOAuthenticationException(
                 "OAuth2 client_id and client_secret must be provided. "
-                "Set via EDA_AO_CLIENT_ID and EDA_AO_CLIENT_SECRET environment "
-                "variables or --ao-client-id/--ao-client-secret CLI arguments."
+                "Set via EDA_AO_CLIENT_ID and EDA_AO_CLIENT_SECRET "
+                "environment variables or --ao-client-id/--ao-client-secret "
+                "CLI arguments."
             )
 
     def _credentials_key(self) -> tuple:
