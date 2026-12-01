@@ -266,6 +266,17 @@ class RunAOWorkflow:
 
         await self._post_process()
 
+    def _audit_status(self) -> str:
+        """Status for the action audit record.
+
+        The audit record follows the convention of the other actions,
+        "successful" or "failed". The AO execution status is kept in
+        ao_status and in the facts or events posted by the action.
+        """
+        if "error" in self.execution_result:
+            return "failed"
+        return "successful"
+
     async def _post_process(self) -> None:
         """Post-process execution results and send status."""
         # Send audit log
@@ -273,7 +284,8 @@ class RunAOWorkflow:
             "execution_id": self.execution_result.get("execution_id"),
             "workflow_name": self.execution_result.get("workflow_name"),
             "webhook_path": self.execution_result.get("webhook_path"),
-            "status": self.execution_result.get("status"),
+            "status": self._audit_status(),
+            "ao_status": self.execution_result.get("status"),
             "run_at": self.execution_result.get("created_at", run_at()),
             "matching_events": self.helper.get_events(),
         }

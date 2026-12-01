@@ -122,7 +122,8 @@ async def test_run_ao_workflow_webhook_path():
     # Validate action event
     action_event = _validate_action_event(queue, success=True)
     assert action_event["execution_id"] == "exec-123"
-    assert action_event["status"] == "completed"
+    assert action_event["status"] == "successful"
+    assert action_event["ao_status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -263,6 +264,7 @@ async def test_run_ao_workflow_execution_failed():
         queue, success=False, reason={"error": expected_error}
     )
     assert action_event["status"] == "failed"
+    assert action_event["ao_status"] == "failed"
     assert "error" in action_event
 
 
@@ -403,7 +405,8 @@ async def test_run_ao_workflow_completed_with_errors_as_failure():
 
     # Should have error in action event
     action_event = _validate_action_event(queue, success=False)
-    assert action_event["status"] == "completed_with_errors"
+    assert action_event["status"] == "failed"
+    assert action_event["ao_status"] == "completed_with_errors"
 
 
 @pytest.mark.asyncio
@@ -450,7 +453,8 @@ async def test_run_ao_workflow_completed_with_errors_as_success():
 
     # Should succeed
     action_event = _validate_action_event(queue, success=True)
-    assert action_event["status"] == "completed_with_errors"
+    assert action_event["status"] == "successful"
+    assert action_event["ao_status"] == "completed_with_errors"
 
 
 def _own_runner_mock(execution_id):
