@@ -562,11 +562,9 @@ class TestAOWorkflowRunnerExecution:
         ) as mock_status:
             mock_status.return_value = {"id": "exec-123", "status": "running"}
 
+            wait = runner.wait_for_execution("exec-123", poll_interval=0)
             with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(
-                    runner.wait_for_execution("exec-123", poll_interval=0),
-                    timeout=0.1,
-                )
+                await asyncio.wait_for(wait, timeout=0.1)
 
             assert mock_status.call_count > 1
 

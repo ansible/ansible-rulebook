@@ -54,8 +54,9 @@ def test_validate_ao_params_keeps_defaults_when_not_given(ao_runner):
     "url", ["ao.example.com", "ftp://ao.example.com", "https://"]
 )
 def test_validate_ao_params_rejects_an_invalid_url(ao_runner, url):
+    startup_args = StartupArgs(ao_url=url)
     with pytest.raises(InvalidUrlException):
-        validate_ao_params(StartupArgs(ao_url=url))
+        validate_ao_params(startup_args)
 
     assert ao_runner.host == "/"
 
