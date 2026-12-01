@@ -1,12 +1,14 @@
 import re
 import sys
 import tempfile
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from ansible_rulebook.cli import main
+from ansible_rulebook.ao_workflow_runner import AOWorkflowRunner
+from ansible_rulebook.cli import main, setup_ao_workflow_runner
 from ansible_rulebook.util import (
     check_jvm,
     get_version,
@@ -340,3 +342,73 @@ class TestParseVaultPasswords:
 
         # Should return early without error
         parse_vault_passwords(args)
+
+
+@pytest.fixture
+def ao_runner(monkeypatch):
+    """Runner that does not pick up EDA_AO_* from the environment."""
+    for name in (
+        "EDA_AO_URL",
+        "EDA_AO_CLIENT_ID",
+        "EDA_AO_CLIENT_SECRET",
+        "EDA_AO_SSL_VERIFY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    return AOWorkflowRunner()
+
+
+def _ao_args(**overrides):
+    args = {
+        "ao_url": "https://ao.example.com",
+        "ao_ssl_verify": "",
+        "ao_client_id": "",
+        "ao_client_secret": "",
+    }
+    args.update(overrides)
+    return Namespace(**args)
+
+
+def test_setup_ao_workflow_runner_without_url_changes_nothing(ao_runner):
+    runner = ao_runner
+    with patch("ansible_rulebook.cli.ao_workflow_runner", runner):
+        setup_ao_workflow_runner(
+            _ao_args(
+                ao_url="",
+                ao_ssl_verify="no",
+                ao_client_id="id",
+                ao_client_secret="secret",
+            )
+        )
+
+    assert runner.host == "/"
+    assert runner.verify_ssl == "yes"
+    assert runner.client_id == ""
+    assert runner.client_secret == ""
+
+
+def test_setup_ao_workflow_runner_configures_the_runner(ao_runner):
+    runner = ao_runner
+    with patch("ansible_rulebook.cli.ao_workflow_runner", runner):
+        setup_ao_workflow_runner(
+            _ao_args(
+                ao_ssl_verify="no",
+                ao_client_id="the-id",
+                ao_client_secret="the-secret",
+            )
+        )
+
+    assert runner.host == "https://ao.example.com/"
+    assert runner.verify_ssl == "no"
+    assert runner.client_id == "the-id"
+    assert runner.client_secret == "the-secret"
+
+
+def test_setup_ao_workflow_runner_needs_both_client_credentials(ao_runner):
+    runner = ao_runner
+    with patch("ansible_rulebook.cli.ao_workflow_runner", runner):
+        setup_ao_workflow_runner(_ao_args(ao_client_id="only-the-id"))
+
+    assert runner.host == "https://ao.example.com/"
+    assert runner.verify_ssl == "yes"
+    assert runner.client_id == ""
+    assert runner.client_secret == ""

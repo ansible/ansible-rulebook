@@ -353,10 +353,7 @@ class AOWorkflowRunner:
             return None
         if self._access_token_key != self._credentials_key():
             return None
-        if (
-            self._access_token_expires_at is not None
-            and time.monotonic() >= self._access_token_expires_at
-        ):
+        if time.monotonic() >= self._access_token_expires_at:
             return None
         return self._access_token
 
@@ -366,32 +363,28 @@ class AOWorkflowRunner:
         self._access_token_expires_at = None
         self._access_token_key = None
 
-    def _store_access_token(
-        self, access_token: str, expires_in, always: bool
-    ) -> None:
+    def _store_access_token(self, access_token: str, expires_in) -> None:
         """Cache an access token until shortly before it expires.
+
+        A token is not cached when AO reports no usable lifetime, a new one
+        is then requested for every call.
 
         Args:
             access_token: Token returned by AO
             expires_in: Lifetime in seconds reported by AO, if any
-            always: Cache the token even when AO reports no lifetime
         """
         try:
             lifetime = float(expires_in)
         except (TypeError, ValueError):
-            lifetime = None
-
-        if lifetime is None:
-            if not always:
-                return
-            expires_at = None
-        elif lifetime <= self.TOKEN_EXPIRY_MARGIN:
             return
-        else:
-            expires_at = time.monotonic() + lifetime - self.TOKEN_EXPIRY_MARGIN
+
+        if lifetime <= self.TOKEN_EXPIRY_MARGIN:
+            return
 
         self._access_token = access_token
-        self._access_token_expires_at = expires_at
+        self._access_token_expires_at = (
+            time.monotonic() + lifetime - self.TOKEN_EXPIRY_MARGIN
+        )
         self._access_token_key = self._credentials_key()
 
     async def _get_oauth2_token(self) -> str:
@@ -431,7 +424,7 @@ class AOWorkflowRunner:
                 # Reused until shortly before the expiry reported by AO.
                 # Without expires_in a new token is requested every time.
                 self._store_access_token(
-                    access_token, result.get("expires_in"), always=False
+                    access_token, result.get("expires_in")
                 )
                 return access_token
         except aiohttp.ClientResponseError as e:

@@ -52,7 +52,7 @@ async def token_runner(monkeypatch):
         host=AO_HOST, client_id="test-client", client_secret="test-secret"
     )
     # Provide a cached token so tests don't try to authenticate
-    runner._store_access_token("test-token", expires_in=3600, always=True)
+    runner._store_access_token("test-token", expires_in=3600)
     yield runner
     await runner.close_session()
 
@@ -455,7 +455,7 @@ class TestAOWorkflowRunnerTrigger:
             client_id="test-client",
             client_secret="test-secret",
         )
-        runner._store_access_token("test-token", expires_in=3600, always=True)
+        runner._store_access_token("test-token", expires_in=3600)
 
         with patch.object(
             runner, "_api_request", new_callable=AsyncMock
@@ -481,7 +481,7 @@ class TestAOWorkflowRunnerTrigger:
             client_id="test-client",
             client_secret="test-secret",
         )
-        runner._store_access_token("test-token", expires_in=3600, always=True)
+        runner._store_access_token("test-token", expires_in=3600)
 
         with patch.object(
             runner, "_api_request", new_callable=AsyncMock
@@ -507,7 +507,7 @@ class TestAOWorkflowRunnerExecution:
             client_id="test-client",
             client_secret="test-secret",
         )
-        runner._store_access_token("test-token", expires_in=3600, always=True)
+        runner._store_access_token("test-token", expires_in=3600)
 
         with patch.object(
             runner, "_api_request", new_callable=AsyncMock
@@ -530,7 +530,7 @@ class TestAOWorkflowRunnerExecution:
             client_id="test-client",
             client_secret="test-secret",
         )
-        runner._store_access_token("test-token", expires_in=3600, always=True)
+        runner._store_access_token("test-token", expires_in=3600)
 
         with patch.object(
             runner, "get_execution_status", new_callable=AsyncMock
@@ -555,7 +555,7 @@ class TestAOWorkflowRunnerExecution:
             client_id="test-client",
             client_secret="test-secret",
         )
-        runner._store_access_token("test-token", expires_in=3600, always=True)
+        runner._store_access_token("test-token", expires_in=3600)
 
         with patch.object(
             runner, "get_execution_status", new_callable=AsyncMock
@@ -958,3 +958,135 @@ class TestAOWorkflowRunnerRetries:
                 await token_runner.trigger_workflow("disk-cleanup", {})
 
             assert _calls(mocked, "POST", WEBHOOK_URL) == 1
+
+
+class TestAOWorkflowRunnerErrorPaths:
+    """Tests for failures and unusual answers of AO."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "mock_kwargs, message",
+        [
+            ({"body": ""}, "Empty OAuth2 token response"),
+            ({"payload": {"token_type": "Bearer"}}, "No access_token"),
+            ({"status": 401}, "OAuth2 authentication failed"),
+            ({"body": "not json"}, "OAuth2 authentication error"),
+            (
+                {"exception": aiohttp.ClientConnectionError("down")},
+                "OAuth2 authentication error",
+            ),
+        ],
+    )
+    async def test_oauth2_token_errors(
+        self, oauth_runner, mock_kwargs, message
+    ):
+        """Every way the token request can fail ends as an auth error."""
+        with aioresponses() as mocked:
+            mocked.post(TOKEN_URL, **mock_kwargs)
+
+            with pytest.raises(AOAuthenticationException, match=message):
+                await oauth_runner.get_execution_status("exec-1")
+
+        assert oauth_runner._access_token is None
+
+    @pytest.mark.asyncio
+    async def test_empty_response_body_is_an_empty_dict(self, token_runner):
+        """An answer without a body is not an error."""
+        with aioresponses() as mocked:
+            mocked.get(EXECUTION_URL, status=200, body="")
+
+            assert await token_runner.get_execution_status("exec-1") == {}
+
+    @pytest.mark.asyncio
+    async def test_invalid_json_response(self, token_runner):
+        """An answer that is not JSON is reported, not parsed."""
+        with aioresponses() as mocked:
+            mocked.get(EXECUTION_URL, status=200, body="<html>oops</html>")
+
+            with pytest.raises(
+                AOWorkflowRunnerException, match="Invalid JSON"
+            ):
+                await token_runner.get_execution_status("exec-1")
+
+    @pytest.mark.asyncio
+    async def test_trigger_without_execution_id(self, token_runner):
+        """A webhook answer without an execution_id cannot be followed."""
+        with aioresponses() as mocked:
+            mocked.post(WEBHOOK_URL, status=202, payload={})
+
+            with pytest.raises(
+                AOWorkflowRunnerException, match="No execution_id"
+            ):
+                await token_runner.trigger_workflow("disk-cleanup", {})
+
+    @pytest.mark.asyncio
+    async def test_wait_for_execution_authentication_failure_is_final(
+        self, token_runner
+    ):
+        """Credentials that are refused will not work on the next poll."""
+        with patch.object(
+            token_runner, "get_execution_status", new_callable=AsyncMock
+        ) as mock_status:
+            mock_status.side_effect = AOAuthenticationException("denied")
+
+            with pytest.raises(AOAuthenticationException):
+                await token_runner.wait_for_execution(
+                    "exec-1", poll_interval=0
+                )
+
+            assert mock_status.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_wait_for_execution_polls_again_after_transient_error(
+        self, token_runner
+    ):
+        """An error that is not an HTTP client error is polled again."""
+        with patch.object(
+            token_runner, "get_execution_status", new_callable=AsyncMock
+        ) as mock_status:
+            mock_status.side_effect = [
+                AOWorkflowRunnerException("network down"),
+                {"id": "exec-1", "status": "completed"},
+            ]
+
+            execution = await token_runner.wait_for_execution(
+                "exec-1", poll_interval=0
+            )
+
+            assert execution["status"] == "completed"
+            assert mock_status.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_wait_for_execution_client_error_is_final(
+        self, token_runner
+    ):
+        """A 4xx answer other than 403 and 429 will not fix itself."""
+        with aioresponses() as mocked:
+            mocked.get(EXECUTION_URL, status=404)
+
+            with pytest.raises(AOWorkflowRunnerException) as excinfo:
+                await token_runner.wait_for_execution(
+                    "exec-1", poll_interval=0
+                )
+
+            assert "project-auditor" not in str(excinfo.value)
+            assert excinfo.value.__cause__.status == 404
+            assert _calls(mocked, "GET", EXECUTION_URL) == 1
+
+    def test_verify_ssl_ca_bundle_builds_a_context(self, monkeypatch):
+        """A path in verify_ssl is used as the CA bundle."""
+        context = object()
+        cafiles = []
+
+        def create_default_context(cafile=None):
+            cafiles.append(cafile)
+            return context
+
+        monkeypatch.setattr(
+            "ssl.create_default_context", create_default_context
+        )
+        runner = AOWorkflowRunner(host="https://ao.example.com")
+        runner.verify_ssl = "/etc/pki/ca.pem"
+
+        assert runner._sslcontext is context
+        assert cafiles == ["/etc/pki/ca.pem"]

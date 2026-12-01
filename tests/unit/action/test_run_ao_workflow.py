@@ -722,3 +722,138 @@ async def test_run_ao_workflow_audit_url_empty_when_not_triggered():
     action_event = _validate_action_event(queue, success=False)
     assert action_event["status"] == "failed"
     assert action_event["url"] == ""
+
+
+def _new_action(**action_args):
+    """Action and event queue for a rule that runs an AO workflow."""
+    queue = asyncio.Queue()
+    metadata = Metadata(
+        rule="r1",
+        rule_set="rs1",
+        rule_uuid="u1",
+        rule_set_uuid="u2",
+        rule_run_at="abc",
+    )
+    control = Control(
+        queue=queue,
+        inventory="",
+        hosts=["all"],
+        variables={},
+        project_data_file="",
+    )
+    return RunAOWorkflow(metadata, control, **action_args), queue
+
+
+def _finished_execution(**extra):
+    execution = {
+        "id": "exec-123",
+        "status": "completed",
+        "workflow_name": "Test Workflow",
+        "created_at": "2024-01-01T00:00:00Z",
+        "completed_at": "2024-01-01T00:05:00Z",
+    }
+    execution.update(extra)
+    return execution
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "post_facts, post_events", [(True, False), (False, True), (True, True)]
+)
+async def test_run_ao_workflow_posts_results(post_facts, post_events):
+    """The result is asserted as a fact and or posted as an event."""
+    action, _ = _new_action(
+        webhook_path="ops/test-workflow",
+        post_facts=post_facts,
+        post_events=post_events,
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.run_ao_workflow.lang.assert_fact"
+    ) as mock_assert_fact, patch(
+        "ansible_rulebook.action.run_ao_workflow.lang.post"
+    ) as mock_post_event:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution()
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    for posted, mock_post in (
+        (post_facts, mock_assert_fact),
+        (post_events, mock_post_event),
+    ):
+        if not posted:
+            mock_post.assert_not_called()
+            continue
+        mock_post.assert_called_once()
+        ruleset, data = mock_post.call_args[0]
+        assert ruleset == "rs1"
+        assert data["ao_execution_id"] == "exec-123"
+        assert data["ao_workflow_name"] == "Test Workflow"
+        assert data["ao_status"] == "completed"
+        assert data["ao_webhook_path"] == "ops/test-workflow"
+        assert data["ao_created_at"] == "2024-01-01T00:00:00Z"
+        assert data["ao_completed_at"] == "2024-01-01T00:05:00Z"
+        assert data["ao_duration_seconds"] == 300.0
+        assert "ao_error_details" not in data
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_posts_error_details_of_partial_success():
+    """completed_with_errors accepted as success keeps its error details."""
+    action, _ = _new_action(
+        webhook_path="ops/test-workflow",
+        treat_errors_as_failure=False,
+        ruleset="other-rs",
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.run_ao_workflow.lang.assert_fact"
+    ) as mock_assert_fact, patch(
+        "ansible_rulebook.action.run_ao_workflow.lang.post"
+    ) as mock_post_event:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution(
+                status="completed_with_errors",
+                error_details={"warning": "Some steps failed"},
+            )
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    mock_post_event.assert_not_called()
+    ruleset, data = mock_assert_fact.call_args[0]
+    assert ruleset == "other-rs"
+    assert data["ao_status"] == "completed_with_errors"
+    assert data["ao_error_details"] == {"warning": "Some steps failed"}
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_ignores_unusable_timestamps():
+    """Timestamps that cannot be parsed only leave out the duration."""
+    action, _ = _new_action(webhook_path="ops/test-workflow", post_facts=False)
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution(
+                created_at="yesterday", completed_at="today"
+            )
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    assert action.execution_result["status"] == "completed"
+    assert "duration_seconds" not in action.execution_result
