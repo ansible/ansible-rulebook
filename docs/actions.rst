@@ -390,7 +390,9 @@ When ``post_facts`` is enabled, the action posts the following fact structure:
 **Audit record:**
 
 The action status sent to the rule audit follows the other actions: ``successful`` or ``failed``.
-The AO execution status is sent in ``ao_status``.
+The AO execution status is sent in ``ao_status``, and ``url`` points to the execution in the
+AO user interface (``<ao_host>/executions/<execution id>``). ``url`` is empty when the workflow
+could not be triggered.
 
 **Execution Statuses:**
 

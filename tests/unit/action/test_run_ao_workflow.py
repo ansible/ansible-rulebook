@@ -124,6 +124,7 @@ async def test_run_ao_workflow_webhook_path():
     assert action_event["execution_id"] == "exec-123"
     assert action_event["status"] == "successful"
     assert action_event["ao_status"] == "completed"
+    assert action_event["url"] == ""
 
 
 @pytest.mark.asyncio
@@ -609,3 +610,77 @@ async def test_run_ao_workflow_without_connection_args_uses_shared_runner():
         mock_runner.close_session.assert_not_called()
 
     _validate_action_event(queue, success=True)
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_audit_url_points_to_the_execution():
+    """The audit record links to the execution in the AO user interface."""
+    queue = asyncio.Queue()
+    metadata = Metadata(
+        rule="r1",
+        rule_set="rs1",
+        rule_uuid="u1",
+        rule_set_uuid="u2",
+        rule_run_at="abc",
+    )
+    control = Control(
+        queue=queue,
+        inventory="",
+        hosts=["all"],
+        variables={},
+        project_data_file="",
+    )
+    action_args = {"webhook_path": "ops/test-workflow", "post_facts": False}
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner:
+        mock_runner.host = "https://ao.example.com/"
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value={"id": "exec-123", "status": "completed"}
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        action = RunAOWorkflow(metadata, control, **action_args)
+        await action()
+
+    action_event = _validate_action_event(queue, success=True)
+    assert action_event["status"] == "successful"
+    assert action_event["url"] == "https://ao.example.com/executions/exec-123"
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_audit_url_empty_when_not_triggered():
+    """No link when the workflow could not be triggered."""
+    queue = asyncio.Queue()
+    metadata = Metadata(
+        rule="r1",
+        rule_set="rs1",
+        rule_uuid="u1",
+        rule_set_uuid="u2",
+        rule_run_at="abc",
+    )
+    control = Control(
+        queue=queue,
+        inventory="",
+        hosts=["all"],
+        variables={},
+        project_data_file="",
+    )
+    action_args = {"webhook_path": "ops/test-workflow", "post_facts": False}
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner:
+        mock_runner.host = "https://ao.example.com/"
+        mock_runner.trigger_workflow = AsyncMock(
+            side_effect=AOWorkflowRunnerException("boom")
+        )
+
+        action = RunAOWorkflow(metadata, control, **action_args)
+        await action()
+
+    action_event = _validate_action_event(queue, success=False)
+    assert action_event["status"] == "failed"
+    assert action_event["url"] == ""

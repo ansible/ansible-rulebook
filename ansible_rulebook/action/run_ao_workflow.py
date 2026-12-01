@@ -14,6 +14,7 @@
 
 import logging
 from typing import Optional
+from urllib.parse import urljoin
 
 from drools import ruleset as lang
 
@@ -185,6 +186,7 @@ class RunAOWorkflow:
             self.execution_id = await runner.trigger_workflow(
                 webhook_path, payload
             )
+            self.ao_host = runner.host
 
             # Wait for completion
             execution = await runner.wait_for_execution(
@@ -277,6 +279,14 @@ class RunAOWorkflow:
             return "failed"
         return "successful"
 
+    def _execution_url(self) -> str:
+        """URL of the execution in the AO user interface, if known."""
+        execution_id = self.execution_result.get("execution_id")
+        host = getattr(self, "ao_host", None)
+        if not execution_id or not isinstance(host, str) or not host:
+            return ""
+        return urljoin(host, f"executions/{execution_id}")
+
     async def _post_process(self) -> None:
         """Post-process execution results and send status."""
         # Send audit log
@@ -286,6 +296,7 @@ class RunAOWorkflow:
             "webhook_path": self.execution_result.get("webhook_path"),
             "status": self._audit_status(),
             "ao_status": self.execution_result.get("status"),
+            "url": self._execution_url(),
             "run_at": self.execution_result.get("created_at", run_at()),
             "matching_events": self.helper.get_events(),
         }
