@@ -14,6 +14,7 @@
 
 import logging
 from typing import Optional
+from urllib.parse import urljoin
 
 from drools import ruleset as lang
 
@@ -185,6 +186,7 @@ class RunAOWorkflow:
             self.execution_id = await runner.trigger_workflow(
                 webhook_path, payload
             )
+            self.ao_host = runner.host
 
             # Wait for completion
             execution = await runner.wait_for_execution(
@@ -266,6 +268,25 @@ class RunAOWorkflow:
 
         await self._post_process()
 
+    def _audit_status(self) -> str:
+        """Status for the action audit record.
+
+        The audit record follows the convention of the other actions,
+        "successful" or "failed". The AO execution status is kept in
+        ao_status and in the facts or events posted by the action.
+        """
+        if "error" in self.execution_result:
+            return "failed"
+        return "successful"
+
+    def _execution_url(self) -> str:
+        """URL of the execution in the AO user interface, if known."""
+        execution_id = self.execution_result.get("execution_id")
+        host = getattr(self, "ao_host", None)
+        if not execution_id or not isinstance(host, str) or not host:
+            return ""
+        return urljoin(host, f"executions/{execution_id}")
+
     async def _post_process(self) -> None:
         """Post-process execution results and send status."""
         # Send audit log
@@ -273,7 +294,9 @@ class RunAOWorkflow:
             "execution_id": self.execution_result.get("execution_id"),
             "workflow_name": self.execution_result.get("workflow_name"),
             "webhook_path": self.execution_result.get("webhook_path"),
-            "status": self.execution_result.get("status"),
+            "status": self._audit_status(),
+            "ao_status": self.execution_result.get("status"),
+            "url": self._execution_url(),
             "run_at": self.execution_result.get("created_at", run_at()),
             "matching_events": self.helper.get_events(),
         }
