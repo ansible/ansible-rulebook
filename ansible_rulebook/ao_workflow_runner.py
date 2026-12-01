@@ -12,13 +12,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
 import os
 import ssl
 import time
-from typing import Optional, Union
+from typing import Optional
 from urllib.parse import urljoin
 
 import aiohttp
@@ -198,7 +200,7 @@ class AOWorkflowRunner:
             )
 
     @property
-    def _sslcontext(self) -> Union[bool, ssl.SSLContext]:
+    def _sslcontext(self) -> bool | ssl.SSLContext:
         """Get SSL context for HTTPS connections.
 
         The context is rebuilt whenever the host or the verify_ssl setting
@@ -210,7 +212,7 @@ class AOWorkflowRunner:
             self._sslcontext_key = key
         return self._sslcontext_value
 
-    def _build_sslcontext(self) -> Union[bool, ssl.SSLContext]:
+    def _build_sslcontext(self) -> bool | ssl.SSLContext:
         """Translate verify_ssl (yes/no/<CA bundle>) into an aiohttp value."""
         if self.host.startswith("https"):
             if self.verify_ssl.lower() in ["yes", "true"]:
@@ -433,12 +435,12 @@ class AOWorkflowRunner:
                 )
                 return access_token
         except aiohttp.ClientResponseError as e:
-            logger.error("OAuth2 authentication failed: %s", e)
+            logger.exception("OAuth2 authentication failed: %s", e)
             raise AOAuthenticationException(
                 f"OAuth2 authentication failed: {e}"
             ) from e
         except (aiohttp.ClientError, json.JSONDecodeError) as e:
-            logger.error("OAuth2 authentication error: %s", e)
+            logger.exception("OAuth2 authentication error: %s", e)
             raise AOAuthenticationException(
                 f"OAuth2 authentication error: {e}"
             ) from e
@@ -486,7 +488,9 @@ class AOWorkflowRunner:
                     try:
                         return json.loads(response_text)
                     except json.JSONDecodeError as e:
-                        logger.error(CLIENT_INVALID_JSON_STRING, url, str(e))
+                        logger.exception(
+                            CLIENT_INVALID_JSON_STRING, url, str(e)
+                        )
                         raise AOWorkflowRunnerException(
                             f"Invalid JSON response from AO: {e}"
                         ) from e
@@ -505,7 +509,7 @@ class AOWorkflowRunner:
                     )
                     self._invalidate_access_token()
                     continue
-                logger.error(CLIENT_CONNECT_ERROR_STRING, str(e))
+                logger.exception(CLIENT_CONNECT_ERROR_STRING, str(e))
                 raise AOWorkflowRunnerException(
                     f"AO API request failed: {e}"
                 ) from e
@@ -653,60 +657,33 @@ class AOWorkflowRunner:
         return await self._api_request("GET", path)
 
     async def wait_for_execution(
-        self,
-        execution_id: str,
-        timeout: int = 600,
-        poll_interval: int = 5,
+        self, execution_id: str, poll_interval: int = 5
     ) -> dict:
-        """Wait for execution to complete.
+        """Poll an execution until it reaches a final status.
+
+        There is no time limit here, the caller bounds the wait, for example
+        with asyncio.wait_for().
 
         Args:
             execution_id: Execution ID to monitor
-            timeout: Maximum time to wait in seconds
             poll_interval: Seconds between status checks
 
         Returns:
             dict: Final execution status
 
         Raises:
-            AOExecutionTimeoutException: If execution times out
+            AOAuthenticationException: If authentication fails
+            AOWorkflowRunnerException: If the status cannot be read and
+                trying again would not help
         """
-        start_time = time.time()
+        started = time.monotonic()
         logger.info(
-            "Waiting for execution %s (timeout: %ds, poll: %ds)",
-            execution_id,
-            timeout,
-            poll_interval,
+            "Waiting for execution %s (poll: %ds)", execution_id, poll_interval
         )
 
         while True:
-            elapsed = time.time() - start_time
-            if elapsed >= timeout:
-                raise AOExecutionTimeoutException(
-                    f"Execution {execution_id} timed out after {timeout}s"
-                )
-
             try:
                 execution = await self.get_execution_status(execution_id)
-                status = execution.get("status")
-
-                logger.debug(
-                    "Execution %s status: %s (elapsed: %.1fs)",
-                    execution_id,
-                    status,
-                    elapsed,
-                )
-
-                if status in self.COMPLETED_STATUSES:
-                    logger.info(
-                        "Execution %s completed with status: %s",
-                        execution_id,
-                        status,
-                    )
-                    return execution
-
-                await asyncio.sleep(poll_interval)
-
             except AOAuthenticationException:
                 # Authentication errors won't fix themselves, fail fast
                 logger.error(
@@ -715,42 +692,63 @@ class AOWorkflowRunner:
                 )
                 raise
             except AOWorkflowRunnerException as e:
-                # Check if this wraps a 4xx client error - those won't fix
-                # themselves
-                # Exception: 429 (rate limit) is transient, keep polling
-                if e.__cause__ and isinstance(
-                    e.__cause__, aiohttp.ClientResponseError
-                ):
-                    status = e.__cause__.status
-                    if status == 403:
-                        # Being authorized on the webhook trigger allows the
-                        # trigger only, reading the execution needs a role.
-                        raise AOWorkflowRunnerException(
-                            f"Not allowed to read execution {execution_id}. "
-                            "The workflow was triggered, but its status "
-                            "cannot be checked: the service account needs a "
-                            "role that can read executions in the project "
-                            "of the workflow, for example project-auditor"
-                        ) from e.__cause__
-                    if 400 <= status < 500 and status != 429:
-                        logger.error(
-                            "Client error for execution %s (status %d), "
-                            "failing immediately: %s",
-                            execution_id,
-                            status,
-                            e,
-                        )
-                        raise
-                # Retry transient errors (network issues, 5xx server errors,
-                # rate limits)
+                self._raise_if_status_check_fatal(execution_id, e)
+                # Network issues, 5xx server errors and rate limits are
+                # transient, keep polling
                 logger.warning(
                     "Error checking execution status, will retry: %s", e
                 )
-                # Check timeout before sleeping to avoid exceeding it
-                elapsed = time.time() - start_time
-                if elapsed >= timeout:
-                    continue  # Let the timeout check at loop start handle it
-                await asyncio.sleep(poll_interval)
+            else:
+                status = execution.get("status")
+                logger.debug(
+                    "Execution %s status: %s (elapsed: %.1fs)",
+                    execution_id,
+                    status,
+                    time.monotonic() - started,
+                )
+                if status in self.COMPLETED_STATUSES:
+                    logger.info(
+                        "Execution %s completed with status: %s",
+                        execution_id,
+                        status,
+                    )
+                    return execution
+
+            await asyncio.sleep(poll_interval)
+
+    @staticmethod
+    def _raise_if_status_check_fatal(
+        execution_id: str, error: AOWorkflowRunnerException
+    ) -> None:
+        """Re-raise a failed status check that polling again cannot fix.
+
+        A 4xx client error will not fix itself. The exception is 429 (rate
+        limit), which is transient.
+        """
+        cause = error.__cause__
+        if not isinstance(cause, aiohttp.ClientResponseError):
+            return
+
+        if cause.status == 403:
+            # Being authorized on the webhook trigger allows the trigger
+            # only, reading the execution needs a role.
+            raise AOWorkflowRunnerException(
+                f"Not allowed to read execution {execution_id}. "
+                "The workflow was triggered, but its status cannot be "
+                "checked: the service account needs a role that can read "
+                "executions in the project of the workflow, for example "
+                "project-auditor"
+            ) from cause
+
+        if 400 <= cause.status < 500 and cause.status != 429:
+            logger.error(
+                "Client error for execution %s (status %d), "
+                "failing immediately: %s",
+                execution_id,
+                cause.status,
+                error,
+            )
+            raise error
 
     def is_execution_successful(
         self, execution: dict, treat_errors_as_failure: bool = True

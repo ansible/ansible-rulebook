@@ -14,6 +14,7 @@
 
 """Unit tests for ansible_rulebook.ao_workflow_runner module."""
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -25,7 +26,6 @@ from yarl import URL
 
 from ansible_rulebook.ao_workflow_runner import (
     AOAuthenticationException,
-    AOExecutionTimeoutException,
     AOWorkflowNotFoundException,
     AOWorkflowRunner,
     AOWorkflowRunnerException,
@@ -60,77 +60,54 @@ async def token_runner(monkeypatch):
 class TestAOWorkflowRunnerInit:
     """Tests for AOWorkflowRunner initialization."""
 
-    def test_init_from_environment_variables(self):
+    def test_init_from_environment_variables(self, monkeypatch):
         """Test initialization from environment variables."""
-        import os
+        monkeypatch.setenv("EDA_AO_URL", "https://ao-env.example.com")
+        monkeypatch.setenv("EDA_AO_CLIENT_ID", "env-client-id")
+        monkeypatch.setenv("EDA_AO_CLIENT_SECRET", "env-client-secret")
+        monkeypatch.setenv("EDA_AO_SSL_VERIFY", "no")
 
-        # Set environment variables
-        os.environ["EDA_AO_URL"] = "https://ao-env.example.com"
-        os.environ["EDA_AO_CLIENT_ID"] = "env-client-id"
-        os.environ["EDA_AO_CLIENT_SECRET"] = "env-client-secret"
-        os.environ["EDA_AO_SSL_VERIFY"] = "no"
+        # Initialize without arguments - should read from env
+        runner = AOWorkflowRunner()
 
-        try:
-            # Initialize without arguments - should read from env
-            runner = AOWorkflowRunner()
+        assert runner.host == "https://ao-env.example.com/"
+        assert runner.client_id == "env-client-id"
+        assert runner.client_secret == "env-client-secret"
+        assert runner.verify_ssl == "no"
 
-            assert runner.host == "https://ao-env.example.com/"
-            assert runner.client_id == "env-client-id"
-            assert runner.client_secret == "env-client-secret"
-            assert runner.verify_ssl == "no"
-        finally:
-            # Clean up environment variables
-            del os.environ["EDA_AO_URL"]
-            del os.environ["EDA_AO_CLIENT_ID"]
-            del os.environ["EDA_AO_CLIENT_SECRET"]
-            del os.environ["EDA_AO_SSL_VERIFY"]
-
-    def test_init_args_override_environment(self):
+    def test_init_args_override_environment(self, monkeypatch):
         """Test that explicit arguments override environment variables."""
-        import os
+        monkeypatch.setenv("EDA_AO_URL", "https://ao-env.example.com")
+        monkeypatch.setenv("EDA_AO_CLIENT_ID", "env-client-id")
 
-        os.environ["EDA_AO_URL"] = "https://ao-env.example.com"
-        os.environ["EDA_AO_CLIENT_ID"] = "env-client-id"
+        # Explicit arguments should take precedence
+        runner = AOWorkflowRunner(
+            host="https://ao-arg.example.com",
+            client_id="arg-client-id",
+        )
 
-        try:
-            # Explicit arguments should take precedence
-            runner = AOWorkflowRunner(
-                host="https://ao-arg.example.com",
-                client_id="arg-client-id",
-            )
-
-            assert runner.host == "https://ao-arg.example.com/"
-            assert runner.client_id == "arg-client-id"
-        finally:
-            del os.environ["EDA_AO_URL"]
-            del os.environ["EDA_AO_CLIENT_ID"]
+        assert runner.host == "https://ao-arg.example.com/"
+        assert runner.client_id == "arg-client-id"
 
     @pytest.mark.asyncio
-    async def test_lazy_loading_from_environment(self):
+    async def test_lazy_loading_from_environment(self, monkeypatch):
         """Test that environment variables are loaded lazily when needed."""
-        import os
-
         # Create runner with empty values
         runner = AOWorkflowRunner()
 
         # Set environment variables AFTER initialization
-        os.environ["EDA_AO_URL"] = "https://ao-lazy.example.com"
-        os.environ["EDA_AO_CLIENT_ID"] = "lazy-client-id"
-        os.environ["EDA_AO_CLIENT_SECRET"] = "lazy-client-secret"
+        monkeypatch.setenv("EDA_AO_URL", "https://ao-lazy.example.com")
+        monkeypatch.setenv("EDA_AO_CLIENT_ID", "lazy-client-id")
+        monkeypatch.setenv("EDA_AO_CLIENT_SECRET", "lazy-client-secret")
 
-        try:
-            # Call _load_from_environment manually to simulate what happens
-            # in _get_access_token
-            runner._load_from_environment()
+        # Call _load_from_environment manually to simulate what happens
+        # in _get_access_token
+        runner._load_from_environment()
 
-            # Should have picked up the environment variables
-            assert runner.host == "https://ao-lazy.example.com/"
-            assert runner.client_id == "lazy-client-id"
-            assert runner.client_secret == "lazy-client-secret"
-        finally:
-            del os.environ["EDA_AO_URL"]
-            del os.environ["EDA_AO_CLIENT_ID"]
-            del os.environ["EDA_AO_CLIENT_SECRET"]
+        # Should have picked up the environment variables
+        assert runner.host == "https://ao-lazy.example.com/"
+        assert runner.client_id == "lazy-client-id"
+        assert runner.client_secret == "lazy-client-secret"
 
 
 class TestAOWorkflowRunnerSessions:
@@ -564,15 +541,15 @@ class TestAOWorkflowRunnerExecution:
             ]
 
             execution = await runner.wait_for_execution(
-                "exec-123", timeout=10, poll_interval=1
+                "exec-123", poll_interval=0
             )
 
             assert execution["status"] == "completed"
             assert mock_status.call_count == 2
 
     @pytest.mark.asyncio
-    async def test_wait_for_execution_timeout(self):
-        """Test execution timeout."""
+    async def test_wait_for_execution_can_be_bounded_by_caller(self):
+        """The wait has no limit of its own, the caller applies one."""
         runner = AOWorkflowRunner(
             host="https://ao.example.com",
             client_id="test-client",
@@ -585,10 +562,13 @@ class TestAOWorkflowRunnerExecution:
         ) as mock_status:
             mock_status.return_value = {"id": "exec-123", "status": "running"}
 
-            with pytest.raises(AOExecutionTimeoutException):
-                await runner.wait_for_execution(
-                    "exec-123", timeout=1, poll_interval=1
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    runner.wait_for_execution("exec-123", poll_interval=0),
+                    timeout=0.1,
                 )
+
+            assert mock_status.call_count > 1
 
     @pytest.mark.asyncio
     async def test_is_execution_successful_completed(self):
@@ -679,20 +659,16 @@ class TestAOWorkflowRunnerOverrides:
         assert own.client_secret == "shared-secret"
         assert own.verify_ssl == "/etc/pki/ca.pem"
 
-    def test_with_overrides_keeps_explicit_verify_ssl(self):
+    def test_with_overrides_keeps_explicit_verify_ssl(self, monkeypatch):
         """An explicit "yes" is not replaced by EDA_AO_SSL_VERIFY."""
-        import os
-
         shared = AOWorkflowRunner(host="https://ao.example.com")
-        os.environ["EDA_AO_SSL_VERIFY"] = "no"
-        try:
-            own = shared.with_overrides(verify_ssl="yes")
-            own._load_from_environment()
+        monkeypatch.setenv("EDA_AO_SSL_VERIFY", "no")
 
-            assert own.verify_ssl == "yes"
-            assert own._sslcontext is True
-        finally:
-            del os.environ["EDA_AO_SSL_VERIFY"]
+        own = shared.with_overrides(verify_ssl="yes")
+        own._load_from_environment()
+
+        assert own.verify_ssl == "yes"
+        assert own._sslcontext is True
 
     def test_sslcontext_follows_verify_ssl(self):
         """Changing verify_ssl is honored on the next request."""
@@ -771,7 +747,7 @@ class TestAOWorkflowRunnerTokenCache:
                 "disk-cleanup", {}
             )
             execution = await oauth_runner.wait_for_execution(
-                execution_id, timeout=30, poll_interval=0
+                execution_id, poll_interval=0
             )
 
             assert execution["status"] == "completed"
@@ -907,7 +883,7 @@ class TestAOWorkflowRunnerPermissions:
                 AOWorkflowRunnerException, match="project-auditor"
             ) as excinfo:
                 await token_runner.wait_for_execution(
-                    "exec-1", timeout=30, poll_interval=0
+                    "exec-1", poll_interval=0
                 )
 
             assert "was triggered" in str(excinfo.value)

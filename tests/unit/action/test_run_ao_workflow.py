@@ -115,9 +115,7 @@ async def test_run_ao_workflow_webhook_path():
         assert "hostname" in call_args[0][1]
 
         # Verify execution was monitored
-        mock_runner.wait_for_execution.assert_called_once_with(
-            "exec-123", 600, 5
-        )
+        mock_runner.wait_for_execution.assert_called_once_with("exec-123", 5)
 
     # Validate action event
     action_event = _validate_action_event(queue, success=True)
@@ -353,12 +351,52 @@ async def test_run_ao_workflow_with_timeout_and_poll():
         action = RunAOWorkflow(metadata, control, **action_args)
         await action()
 
-        # Verify custom timeout and poll interval were used
-        mock_runner.wait_for_execution.assert_called_once_with(
-            "exec-999", 300, 10
-        )
+        # Verify the custom poll interval was used
+        mock_runner.wait_for_execution.assert_called_once_with("exec-999", 10)
 
     _validate_action_event(queue, success=True)
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_timeout_fails_the_action():
+    """The action fails when the execution does not finish in time."""
+    queue = asyncio.Queue()
+    metadata = Metadata(
+        rule="r1",
+        rule_set="rs1",
+        rule_uuid="u1",
+        rule_set_uuid="u2",
+        rule_run_at="abc",
+    )
+    control = Control(
+        queue=queue,
+        inventory="",
+        hosts=["all"],
+        variables={},
+        project_data_file="",
+    )
+    action_args = {
+        "webhook_path": "ops/test-workflow",
+        "timeout": 0.05,
+        "post_facts": False,
+    }
+
+    async def never_finishes(execution_id, poll_interval):
+        await asyncio.sleep(60)
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-777")
+        mock_runner.wait_for_execution = never_finishes
+
+        action = RunAOWorkflow(metadata, control, **action_args)
+        await action()
+
+    action_event = _validate_action_event(queue, success=False)
+    assert action_event["execution_id"] == "exec-777"
+    assert action_event["status"] == "failed"
+    assert "timed out after 0.05s" in action_event["error"]
 
 
 @pytest.mark.asyncio

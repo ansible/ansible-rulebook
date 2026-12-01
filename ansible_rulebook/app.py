@@ -154,7 +154,7 @@ async def run(parsed_args: argparse.Namespace) -> None:
     if startup_args.check_controller_connection:
         await validate_controller_params(startup_args)
     if startup_args.check_ao_connection:
-        await validate_ao_params(startup_args)
+        validate_ao_params(startup_args)
 
     if parsed_args.websocket_url:
         event_log = asyncio.Queue(settings.max_reporting_queue_size)
@@ -416,7 +416,7 @@ async def validate_controller_params(startup_args: StartupArgs) -> None:
         logger.info("AAP Version %s", data["version"])
 
 
-async def validate_ao_params(startup_args: StartupArgs) -> None:
+def validate_ao_params(startup_args: StartupArgs) -> None:
     """Validate and configure Automation Orchestrator connection.
 
     This is called independently when run_ao_workflow actions are detected,

@@ -493,6 +493,20 @@ def setup_signal_handlers() -> None:
     logger.debug("Signal handlers registered for SIGTERM and SIGINT")
 
 
+def setup_ao_workflow_runner(args: argparse.Namespace) -> None:
+    """Configure the Automation Orchestrator runner from the CLI args."""
+    if not args.ao_url:
+        return
+
+    ao_workflow_runner.host = args.ao_url
+    if args.ao_ssl_verify:
+        ao_workflow_runner.verify_ssl = args.ao_ssl_verify
+
+    if args.ao_client_id and args.ao_client_secret:
+        ao_workflow_runner.client_id = args.ao_client_id
+        ao_workflow_runner.client_secret = args.ao_client_secret
+
+
 def main(args: List[str] = None) -> int:
     parser = get_parser()
     if len(sys.argv) == 1:
@@ -522,14 +536,7 @@ def main(args: List[str] = None) -> int:
             )
             return 1
 
-    if args.ao_url:
-        ao_workflow_runner.host = args.ao_url
-        if args.ao_ssl_verify:
-            ao_workflow_runner.verify_ssl = args.ao_ssl_verify
-
-        if args.ao_client_id and args.ao_client_secret:
-            ao_workflow_runner.client_id = args.ao_client_id
-            ao_workflow_runner.client_secret = args.ao_client_secret
+    setup_ao_workflow_runner(args)
 
     try:
         asyncio.run(app.run(args))

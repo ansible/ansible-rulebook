@@ -12,7 +12,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 
+import asyncio
 import logging
+from datetime import datetime
 from typing import Optional
 from urllib.parse import urljoin
 
@@ -21,7 +23,7 @@ from drools import ruleset as lang
 from ansible_rulebook import terminal
 from ansible_rulebook.ao_workflow_runner import (
     AOExecutionFailedException,
-    AOWorkflowNotFoundException,
+    AOExecutionTimeoutException,
     AOWorkflowRunnerException,
     ao_workflow_runner,
 )
@@ -116,7 +118,6 @@ class RunAOWorkflow:
         # Get configuration parameters
         project = self.action_args.get("project")
         payload = self.action_args.get("payload", {})
-        timeout = self.action_args.get("timeout", 600)
         poll_interval = self.action_args.get("poll_interval", 5)
         treat_errors_as_failure = self.action_args.get(
             "treat_errors_as_failure", True
@@ -149,7 +150,6 @@ class RunAOWorkflow:
                 workflow_name,
                 project,
                 payload,
-                timeout,
                 poll_interval,
                 treat_errors_as_failure,
             )
@@ -164,7 +164,6 @@ class RunAOWorkflow:
         workflow_name: Optional[str],
         project: Optional[str],
         payload: dict,
-        timeout: int,
         poll_interval: int,
         treat_errors_as_failure: bool,
     ):
@@ -172,15 +171,9 @@ class RunAOWorkflow:
         try:
             # Resolve webhook path if not provided directly
             if not webhook_path:
-                logger.info(
-                    "Looking up webhook path for workflow '%s'%s",
-                    workflow_name,
-                    f" in project '{project}'" if project else "",
+                webhook_path = await self._lookup_webhook_path(
+                    runner, workflow_name, project
                 )
-                webhook_path = await runner.lookup_webhook_path(
-                    workflow_name, project
-                )
-                logger.info("Resolved webhook path: %s", webhook_path)
 
             # Trigger workflow
             self.execution_id = await runner.trigger_workflow(
@@ -188,54 +181,13 @@ class RunAOWorkflow:
             )
             self.ao_host = runner.host
 
-            # Wait for completion
-            execution = await runner.wait_for_execution(
-                self.execution_id, timeout, poll_interval
-            )
+            execution = await self._wait_for_execution(runner, poll_interval)
+            self._record_execution(execution, webhook_path, workflow_name)
 
-            # Check if successful
-            is_successful = runner.is_execution_successful(
+            if not runner.is_execution_successful(
                 execution, treat_errors_as_failure
-            )
-
-            self.execution_result = {
-                "execution_id": execution.get("id", self.execution_id),
-                "workflow_name": execution.get("workflow_name", workflow_name),
-                "status": execution.get("status"),
-                "created_at": execution.get("created_at"),
-                "completed_at": execution.get("completed_at"),
-                "webhook_path": webhook_path,
-            }
-
-            # Add error details if present
-            if execution.get("error_details"):
-                self.execution_result["error_details"] = execution[
-                    "error_details"
-                ]
-
-            # Calculate duration if timestamps available
-            if execution.get("created_at") and execution.get("completed_at"):
-                try:
-                    from datetime import datetime
-
-                    created = datetime.fromisoformat(
-                        execution["created_at"].replace("Z", "+00:00")
-                    )
-                    completed = datetime.fromisoformat(
-                        execution["completed_at"].replace("Z", "+00:00")
-                    )
-                    duration = (completed - created).total_seconds()
-                    self.execution_result["duration_seconds"] = duration
-                except (ValueError, AttributeError) as e:
-                    logger.debug("Could not calculate duration: %s", e)
-
-            if not is_successful:
-                error_msg = (
-                    f"AO workflow execution {self.execution_id} failed "
-                    f"with status: {execution.get('status')}"
-                )
-                if execution.get("error_details"):
-                    error_msg += f", details: {execution['error_details']}"
+            ):
+                error_msg = self._failure_message(execution)
                 # Set error in execution_result before raising
                 self.execution_result["error"] = error_msg
                 raise AOExecutionFailedException(error_msg)
@@ -247,26 +199,109 @@ class RunAOWorkflow:
 
         except AOExecutionFailedException as ex:
             # Execution was triggered but failed - keep execution status
-            logger.error("AO workflow execution error: %s", ex)
+            logger.exception("AO workflow execution error: %s", ex)
             # execution_result should already be set with the actual status
-        except (
-            AOWorkflowRunnerException,
-            AOWorkflowNotFoundException,
-        ) as ex:
-            # Workflow trigger/lookup failed - set generic failed status
-            logger.error("AO workflow execution error: %s", ex)
-            self.execution_result = {
-                "execution_id": self.execution_id,
-                "status": "failed",
-                "error": str(ex),
-                "created_at": run_at(),
-            }
-            if webhook_path:
-                self.execution_result["webhook_path"] = webhook_path
-            if workflow_name:
-                self.execution_result["workflow_name"] = workflow_name
+        except AOWorkflowRunnerException as ex:
+            # Workflow trigger/lookup/wait failed - set generic failed status
+            logger.exception("AO workflow execution error: %s", ex)
+            self._record_failure(ex, webhook_path, workflow_name)
 
         await self._post_process()
+
+    @staticmethod
+    async def _lookup_webhook_path(
+        runner,
+        workflow_name: Optional[str],
+        project: Optional[str],
+    ) -> str:
+        logger.info(
+            "Looking up webhook path for workflow '%s'%s",
+            workflow_name,
+            f" in project '{project}'" if project else "",
+        )
+        webhook_path = await runner.lookup_webhook_path(workflow_name, project)
+        logger.info("Resolved webhook path: %s", webhook_path)
+        return webhook_path
+
+    async def _wait_for_execution(self, runner, poll_interval: int) -> dict:
+        """Wait for the execution to finish, for at most the timeout arg."""
+        timeout = self.action_args.get("timeout", 600)
+        try:
+            return await asyncio.wait_for(
+                runner.wait_for_execution(self.execution_id, poll_interval),
+                timeout,
+            )
+        except asyncio.TimeoutError as e:
+            raise AOExecutionTimeoutException(
+                f"Execution {self.execution_id} timed out after {timeout}s"
+            ) from e
+
+    def _record_execution(
+        self,
+        execution: dict,
+        webhook_path: str,
+        workflow_name: Optional[str],
+    ) -> None:
+        self.execution_result = {
+            "execution_id": execution.get("id", self.execution_id),
+            "workflow_name": execution.get("workflow_name", workflow_name),
+            "status": execution.get("status"),
+            "created_at": execution.get("created_at"),
+            "completed_at": execution.get("completed_at"),
+            "webhook_path": webhook_path,
+        }
+
+        # Add error details if present
+        if execution.get("error_details"):
+            self.execution_result["error_details"] = execution["error_details"]
+
+        duration = self._duration_seconds(execution)
+        if duration is not None:
+            self.execution_result["duration_seconds"] = duration
+
+    @staticmethod
+    def _duration_seconds(execution: dict) -> Optional[float]:
+        """Duration of the execution, if both timestamps are available."""
+        created_at = execution.get("created_at")
+        completed_at = execution.get("completed_at")
+        if not (created_at and completed_at):
+            return None
+
+        try:
+            created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            completed = datetime.fromisoformat(
+                completed_at.replace("Z", "+00:00")
+            )
+        except (ValueError, AttributeError) as e:
+            logger.debug("Could not calculate duration: %s", e)
+            return None
+        return (completed - created).total_seconds()
+
+    def _failure_message(self, execution: dict) -> str:
+        error_msg = (
+            f"AO workflow execution {self.execution_id} failed "
+            f"with status: {execution.get('status')}"
+        )
+        if execution.get("error_details"):
+            error_msg += f", details: {execution['error_details']}"
+        return error_msg
+
+    def _record_failure(
+        self,
+        ex: Exception,
+        webhook_path: Optional[str],
+        workflow_name: Optional[str],
+    ) -> None:
+        self.execution_result = {
+            "execution_id": self.execution_id,
+            "status": "failed",
+            "error": str(ex),
+            "created_at": run_at(),
+        }
+        if webhook_path:
+            self.execution_result["webhook_path"] = webhook_path
+        if workflow_name:
+            self.execution_result["workflow_name"] = workflow_name
 
     def _audit_status(self) -> str:
         """Status for the action audit record.
@@ -287,9 +322,7 @@ class RunAOWorkflow:
             return ""
         return urljoin(host, f"executions/{execution_id}")
 
-    async def _post_process(self) -> None:
-        """Post-process execution results and send status."""
-        # Send audit log
+    def _audit_log(self) -> dict:
         a_log = {
             "execution_id": self.execution_result.get("execution_id"),
             "workflow_name": self.execution_result.get("workflow_name"),
@@ -313,7 +346,57 @@ class RunAOWorkflow:
                 self.execution_result.get("status"),
             )
 
-        await self.helper.send_status(a_log)
+        return a_log
+
+    # execution_result key -> key in the posted facts or events
+    OPTIONAL_RESULT_FIELDS = {
+        "created_at": "ao_created_at",
+        "completed_at": "ao_completed_at",
+        "duration_seconds": "ao_duration_seconds",
+        "error_details": "ao_error_details",
+    }
+
+    def _result_data(self) -> dict:
+        result_data = {
+            "ao_execution_id": self.execution_result.get("execution_id"),
+            "ao_workflow_name": self.execution_result.get("workflow_name"),
+            "ao_status": self.execution_result.get("status"),
+            "ao_webhook_path": self.execution_result.get("webhook_path"),
+        }
+
+        # Add optional fields if present
+        for key, name in self.OPTIONAL_RESULT_FIELDS.items():
+            if key in self.execution_result:
+                result_data[name] = self.execution_result[key]
+
+        return self.helper.embellish_internal_event(result_data)
+
+    def _post_results(self, post_facts: bool, post_events: bool) -> None:
+        level = logging.DEBUG
+        if settings.print_events:
+            level = self.display.level
+
+        self.display.banner("ao_workflow: post-results", level=level)
+
+        ruleset = self.action_args.get(
+            "ruleset", self.helper.metadata.rule_set
+        )
+        result_data = self._result_data()
+        self.display.output(result_data, level=level, pretty=True)
+
+        if post_facts:
+            lang.assert_fact(ruleset, result_data)
+            logger.debug("Posted AO execution results as facts")
+
+        if post_events:
+            lang.post(ruleset, result_data)
+            logger.debug("Posted AO execution results as events")
+
+        self.display.banner(level=level)
+
+    async def _post_process(self) -> None:
+        """Post-process execution results and send status."""
+        await self.helper.send_status(self._audit_log())
 
         # Post facts or events if configured
         post_facts = self.action_args.get("post_facts", True)
@@ -322,51 +405,4 @@ class RunAOWorkflow:
         if (
             post_facts or post_events
         ) and "error" not in self.execution_result:
-            level = logging.DEBUG
-            if settings.print_events:
-                level = self.display.level
-
-            self.display.banner("ao_workflow: post-results", level=level)
-
-            ruleset = self.action_args.get(
-                "ruleset", self.helper.metadata.rule_set
-            )
-
-            # Prepare result data
-            result_data = {
-                "ao_execution_id": self.execution_result.get("execution_id"),
-                "ao_workflow_name": self.execution_result.get("workflow_name"),
-                "ao_status": self.execution_result.get("status"),
-                "ao_webhook_path": self.execution_result.get("webhook_path"),
-            }
-
-            # Add optional fields if present
-            if "created_at" in self.execution_result:
-                result_data["ao_created_at"] = self.execution_result[
-                    "created_at"
-                ]
-            if "completed_at" in self.execution_result:
-                result_data["ao_completed_at"] = self.execution_result[
-                    "completed_at"
-                ]
-            if "duration_seconds" in self.execution_result:
-                result_data["ao_duration_seconds"] = self.execution_result[
-                    "duration_seconds"
-                ]
-            if "error_details" in self.execution_result:
-                result_data["ao_error_details"] = self.execution_result[
-                    "error_details"
-                ]
-
-            result_data = self.helper.embellish_internal_event(result_data)
-            self.display.output(result_data, level=level, pretty=True)
-
-            if post_facts:
-                lang.assert_fact(ruleset, result_data)
-                logger.debug("Posted AO execution results as facts")
-
-            if post_events:
-                lang.post(ruleset, result_data)
-                logger.debug("Posted AO execution results as events")
-
-            self.display.banner(level=level)
+            self._post_results(post_facts, post_events)
