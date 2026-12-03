@@ -493,6 +493,45 @@ When a rule's condition(s) are satisfied we get the results back as:
 | In all the examples below you would see that facts/fact is an exact copy of events/event respectively
 | and you can use either one of them in your playbook.
 
+.. note::
+    Event/fact data, and any ``extra_vars`` string value that was substituted from event data,
+    is marked as untrusted for Jinja templating once it reaches ``run_playbook`` or
+    ``run_module``. This stops that data from being evaluated a second time as a Jinja
+    expression, which would otherwise let an event control what your playbook executes.
+
+    This is most noticeable in ``when:`` conditions written with Jinja braces, such as
+    ``when: "{{ event.should_log }}"``. If ``event.should_log`` is a string, Ansible refuses to
+    evaluate it, failing with ``Encountered untrusted template or expression``.
+
+    Only strings are affected, since only strings can contain Jinja syntax. Native YAML types
+    (booleans, numbers, ``null``) passed through ``extra_vars`` or event data are never marked
+    untrusted. If a value is meant to be used in a condition, pass or set it as a native YAML
+    type instead of a quoted string, and reference it directly, without wrapping it in another
+    set of braces:
+
+    .. code-block:: yaml
+
+        # Before: a quoted string, marked untrusted for templating
+        action:
+          run_playbook:
+            name: my_playbook.yml
+            extra_vars:
+              should_log: "true"
+
+        # After: a native YAML boolean, never marked untrusted
+        action:
+          run_playbook:
+            name: my_playbook.yml
+            extra_vars:
+              should_log: true
+
+    .. code-block:: yaml
+
+        - name: Log if requested
+          ansible.builtin.debug:
+            msg: logging enabled
+          when: should_log
+
 debug
 *****
 .. list-table:: debug ansible-rulebook
@@ -566,6 +605,7 @@ FAQ
 | job to run a backup of a database. The lock does not queue the tasks, it just runs them as the lock is free and 
 | available, if you need to sequence tasks you can keep using the multiple actions for a rule. You can 
 | do other sequencing using workflow templates instead of job templates.
+
 Example:
     .. code-block:: yaml
 
@@ -576,3 +616,30 @@ Example:
             name: Fix My Datacenter
             organization: Default
             lock: "{{ event.datacenter }}"
+
+| **Q:** My playbook's ``when:`` condition that used to work now fails with
+| ``Encountered untrusted template or expression``, what changed?
+
+| **Ans:** Event data, and any ``extra_vars`` string value that was substituted from event data,
+| is now marked as untrusted for Jinja templating, so that it can never be evaluated a second
+| time as a Jinja expression. A condition written with Jinja braces around a string value, such
+| as ``when: "{{ event.should_log }}"`` where ``event.should_log`` is the string ``"true"``, will
+| fail this way. This does not affect native YAML types: booleans, numbers, and ``null`` are
+| never marked untrusted, since only strings can contain Jinja syntax. Pass or set the value as a
+| native YAML boolean instead of a quoted string, and reference it directly in the condition:
+
+Example:
+    .. code-block:: yaml
+
+        action:
+          run_playbook:
+            name: my_playbook.yml
+            extra_vars:
+              should_log: true
+
+    .. code-block:: yaml
+
+        - name: Log if requested
+          ansible.builtin.debug:
+            msg: logging enabled
+          when: should_log
