@@ -20,7 +20,6 @@ import shutil
 import tempfile
 import uuid
 
-import yaml
 from drools import ruleset as lang
 
 from ansible_rulebook import terminal
@@ -35,6 +34,7 @@ from ansible_rulebook.exception import (
     PlaybookNotFoundException,
     PlaybookStatusNotFoundException,
 )
+from ansible_rulebook.extra_vars_writer import AnsibleExtraVarsWriter
 from ansible_rulebook.util import create_inventory, run_at
 
 from .control import Control
@@ -148,8 +148,11 @@ class RunPlaybook:
         project_dir = os.path.join(self.private_data_dir, "project")
 
         os.mkdir(env_dir)
-        with open(os.path.join(env_dir, "extravars"), "w") as file_handle:
-            file_handle.write(yaml.dump(playbook_extra_vars))
+
+        writer = AnsibleExtraVarsWriter(only_with_jinja=True)
+        writer.write_file(
+            playbook_extra_vars, os.path.join(env_dir, "extravars")
+        )
         os.mkdir(inventory_dir)
 
         if self.helper.control.inventory:
