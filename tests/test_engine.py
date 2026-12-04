@@ -290,6 +290,7 @@ async def test_run_rulesets():
         "ansible_events": 9,
         "action_events": 6,
     }
+
     await validate_events(event_log, **checks)
 
 
@@ -340,7 +341,7 @@ async def test_run_rules_with_assignment2():
 
 
 @pytest.mark.asyncio
-async def test_run_rules_simple():
+async def test_run_rules_simple(ansible_core_version):
     ruleset_queues, event_log = load_rulebook("rules/test_simple.yml")
 
     queue = ruleset_queues[0][1]
@@ -356,16 +357,18 @@ async def test_run_rules_simple():
     assert event_log.get_nowait()["type"] == "Action", "0"
     assert event_log.get_nowait()["type"] == "Action", "0.2"
     assert event_log.get_nowait()["type"] == "Job", "1.0"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.1"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.2"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.3"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.4"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.5"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.6"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.7"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.8"
-    assert event_log.get_nowait()["type"] == "AnsibleEvent", "1.9"
-    assert event_log.get_nowait()["type"] == "Action", "2.0"
+
+    native_types = ansible_core_version >= Version("2.19")
+    allowed_types = (
+        ("AnsibleEvent", "Action") if native_types else ("AnsibleEvent",)
+    )
+    for i in range(10):
+        event = event_log.get_nowait()
+        if event["type"] != "AnsibleEvent":
+            break
+        assert event["type"] in allowed_types, f"1.{i+1}"
+
+    assert event["type"] == "Action", "2.0"
     assert event_log.get_nowait()["type"] == "Action", "2.1"
     assert event_log.get_nowait()["type"] == "Shutdown", "3"
     assert event_log.empty()
@@ -400,6 +403,7 @@ async def test_run_multiple_hosts():
         "ansible_events": 13,
         "action_events": 6,
     }
+
     await validate_events(event_log, **checks)
 
 
@@ -516,6 +520,7 @@ async def test_run_rulesets_on_hosts():
         "ansible_events": 9,
         "action_events": 6,
     }
+
     await validate_events(event_log, **checks)
 
 

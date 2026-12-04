@@ -673,13 +673,6 @@ async def test_21_run_playbook(rule, ansible_events, ansible_core_version):
     event = event_log.get_nowait()
     assert event["type"] == "Job", "0"
 
-    native_types = ansible_core_version >= Version("2.19")
-    if native_types:
-        if "retry" in rule.lower() or "retries" in rule.lower():
-            ansible_events = ansible_events + 4
-        else:
-            ansible_events = ansible_events + 2
-
     ansible_event_count = 0
     while True:
         event = event_log.get_nowait()
