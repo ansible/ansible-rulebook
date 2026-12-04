@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import pytest
 from freezegun import freeze_time
+from packaging.version import Version
 
 from ansible_rulebook.engine import run_rulesets, start_source
 from ansible_rulebook.exception import (
@@ -654,7 +655,7 @@ PLAYBOOK_RULES = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rule, ansible_events", PLAYBOOK_RULES)
-async def test_21_run_playbook(rule, ansible_events):
+async def test_21_run_playbook(rule, ansible_events, ansible_core_version):
     ruleset_queues, event_log = load_rulebook(rule)
 
     queue = ruleset_queues[0][1]
@@ -671,6 +672,14 @@ async def test_21_run_playbook(rule, ansible_events):
 
     event = event_log.get_nowait()
     assert event["type"] == "Job", "0"
+
+    native_types = ansible_core_version >= Version("2.19")
+    if native_types:
+        if "retry" in rule.lower() or "retries" in rule.lower():
+            ansible_events = ansible_events + 4
+        else:
+            ansible_events = ansible_events + 2
+
     ansible_event_count = 0
     while True:
         event = event_log.get_nowait()
