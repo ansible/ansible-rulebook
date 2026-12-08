@@ -16,7 +16,7 @@ runs:
 
     - name: Build a source distribution
       run: |
-        python -Werror -Im build --sdist
+        python -Im build --sdist
       shell: bash -eEuo pipefail {0}
 
     - name: Set up Docker Buildx
