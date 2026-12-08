@@ -4,7 +4,6 @@ FROM quay.io/centos/centos:stream9-minimal AS builder
 
 USER root
 
-ARG SETUPTOOLS_SCM_PRETEND_VERSION
 # This parameter can be set to any location for the collection, including
 # git repositories:
 # https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html
@@ -80,7 +79,7 @@ RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-rulebook.t
 
 # Build the wheel of ansible-rulebook itself
 RUN cd /tmp/ansible-rulebook && \
-    python3.12 -m pip wheel --no-deps ${PIP_BUILD_OPTS} .
+    python3.12 -m pip wheel --no-deps ${PIP_BUILD_OPTS} dist/ansible*rulebook-*.tar.gz
 
 # Fetch the wanted ansible.eda collection, "installing" it
 # to the local output directory; for this we need to install ansible-core
