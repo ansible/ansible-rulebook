@@ -80,7 +80,7 @@ RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-rulebook.t
 
 # Build the wheel of ansible-rulebook itself
 RUN cd /tmp/ansible-rulebook && \
-    python3.12 -m pip wheel --no-deps ${PIP_BUILD_OPTS} .
+    python3.12 -Werror -Im pip wheel --no-deps ${PIP_BUILD_OPTS} .
 
 # Fetch the wanted ansible.eda collection, "installing" it
 # to the local output directory; for this we need to install ansible-core
