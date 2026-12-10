@@ -61,6 +61,10 @@ RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} "ansible-core==${ANSIBLE_CORE_VER}
 # Import the current sources to be built
 COPY . /tmp/ansible-rulebook
 
+# Sanity check: ensure this build copied a regular Git working
+# directory and not a Git worktree
+RUN test -d /tmp/ansible-rulebook/.git
+
 # Extract the requirements of ansible-rulebook, replacing psycopg[binary] with psycopg & psycopg-c
 RUN python3.12 - > /output/requirements-rulebook.txt <<EOF
 import configparser
