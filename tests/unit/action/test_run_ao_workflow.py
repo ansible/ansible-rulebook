@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from ansible_rulebook.action.control import Control
-from ansible_rulebook.action.metadata import Metadata
+from ansible_rulebook.action.metadata import ActionPersistence, Metadata
 from ansible_rulebook.action.run_ao_workflow import RunAOWorkflow
 from ansible_rulebook.ao_workflow_runner import (
     AOWorkflowNotFoundException,
@@ -857,3 +857,186 @@ async def test_run_ao_workflow_ignores_unusable_timestamps():
 
     assert action.execution_result["status"] == "completed"
     assert "duration_seconds" not in action.execution_result
+
+
+def _new_persistent_action(a_priori, **action_args):
+    """Action of a rule that runs with persistence enabled."""
+    queue = asyncio.Queue()
+    metadata = Metadata(
+        rule="r1",
+        rule_set="rs1",
+        rule_uuid="u1",
+        rule_set_uuid="u2",
+        rule_run_at="abc",
+        persistent_info=ActionPersistence(
+            matching_uuid="match-1",
+            action_index=0,
+            last_action=True,
+            a_priori=a_priori,
+        ),
+    )
+    control = Control(
+        queue=queue,
+        inventory="",
+        hosts=["all"],
+        variables={},
+        project_data_file="",
+    )
+    return RunAOWorkflow(metadata, control, **action_args), queue
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_stores_the_execution_it_triggers():
+    """With persistence the triggered execution is kept for a later run."""
+    action, _ = _new_persistent_action(
+        None, workflow_name="Test Workflow", post_facts=False
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.helper.update_action_info"
+    ) as mock_update:
+        mock_runner.host = "https://ao.example.com/"
+        mock_runner.lookup_webhook_path = AsyncMock(
+            return_value="ops/test-workflow"
+        )
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution()
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    mock_update.assert_called_once_with(
+        "rs1",
+        "match-1",
+        0,
+        {
+            "ao_execution_id": "exec-123",
+            "ao_webhook_path": "ops/test-workflow",
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_keeps_no_state_without_persistence():
+    """Without persistence nothing is written to the store."""
+    action, _ = _new_action(webhook_path="ops/test-workflow", post_facts=False)
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.helper.update_action_info"
+    ) as mock_update:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-123")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution()
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    mock_runner.trigger_workflow.assert_called_once()
+    mock_update.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_resumes_the_execution_of_an_earlier_run():
+    """After a restart the stored execution is monitored, not repeated."""
+    action, queue = _new_persistent_action(
+        {
+            "status": "started",
+            "ao_execution_id": "exec-123",
+            "ao_webhook_path": "ops/test-workflow",
+        },
+        workflow_name="Test Workflow",
+        post_facts=False,
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.helper.update_action_info"
+    ) as mock_update:
+        mock_runner.host = "https://ao.example.com/"
+        mock_runner.lookup_webhook_path = AsyncMock()
+        mock_runner.trigger_workflow = AsyncMock()
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution()
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    mock_runner.lookup_webhook_path.assert_not_called()
+    mock_runner.trigger_workflow.assert_not_called()
+    mock_runner.wait_for_execution.assert_called_once_with("exec-123", 5)
+    mock_update.assert_not_called()
+
+    event = _validate_action_event(queue, True)
+    assert event["execution_id"] == "exec-123"
+    assert event["webhook_path"] == "ops/test-workflow"
+    assert event["status"] == "successful"
+    assert event["url"] == "https://ao.example.com/executions/exec-123"
+
+
+@pytest.mark.asyncio
+async def test_run_ao_workflow_resumed_execution_can_fail_the_action():
+    """A resumed execution that failed fails the action, with no new run."""
+    action, queue = _new_persistent_action(
+        {"status": "started", "ao_execution_id": "exec-123"},
+        webhook_path="ops/test-workflow",
+        post_facts=False,
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner:
+        mock_runner.host = "https://ao.example.com/"
+        mock_runner.trigger_workflow = AsyncMock()
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution(status="failed")
+        )
+        mock_runner.is_execution_successful = lambda x, y: False
+
+        await action()
+
+    mock_runner.trigger_workflow.assert_not_called()
+    event = _validate_action_event(queue, False)
+    assert event["execution_id"] == "exec-123"
+    assert event["webhook_path"] == "ops/test-workflow"
+    assert event["status"] == "failed"
+    assert event["ao_status"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "a_priori",
+    [{}, {"status": "started"}, {"status": "started", "ao_execution_id": ""}],
+)
+async def test_run_ao_workflow_triggers_when_no_execution_was_stored(
+    a_priori,
+):
+    """An earlier run that stored no execution triggers the workflow."""
+    action, _ = _new_persistent_action(
+        a_priori, webhook_path="ops/test-workflow", post_facts=False
+    )
+
+    with patch(
+        "ansible_rulebook.action.run_ao_workflow.ao_workflow_runner"
+    ) as mock_runner, patch(
+        "ansible_rulebook.action.helper.update_action_info"
+    ) as mock_update:
+        mock_runner.trigger_workflow = AsyncMock(return_value="exec-456")
+        mock_runner.wait_for_execution = AsyncMock(
+            return_value=_finished_execution(id="exec-456")
+        )
+        mock_runner.is_execution_successful = lambda x, y: True
+
+        await action()
+
+    mock_runner.trigger_workflow.assert_called_once()
+    mock_runner.wait_for_execution.assert_called_once_with("exec-456", 5)
+    mock_update.assert_called_once()
