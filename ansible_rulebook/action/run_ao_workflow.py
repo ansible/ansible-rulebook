@@ -169,17 +169,36 @@ class RunAOWorkflow:
     ):
         """Execute workflow and handle results."""
         try:
-            # Resolve webhook path if not provided directly
-            if not webhook_path:
-                webhook_path = await self._lookup_webhook_path(
-                    runner, workflow_name, project
-                )
-
-            # Trigger workflow
-            self.execution_id = await runner.trigger_workflow(
-                webhook_path, payload
-            )
             self.ao_host = runner.host
+            previous = self._previous_execution()
+            if previous:
+                # The workflow was already triggered for this event before
+                # a restart. Monitor that execution, do not start another.
+                self.execution_id = previous[self.STATE_EXECUTION_ID]
+                webhook_path = (
+                    previous.get(self.STATE_WEBHOOK_PATH) or webhook_path
+                )
+                logger.info(
+                    "Resuming AO workflow execution %s from an earlier run",
+                    self.execution_id,
+                )
+            else:
+                # Resolve webhook path if not provided directly
+                if not webhook_path:
+                    webhook_path = await self._lookup_webhook_path(
+                        runner, workflow_name, project
+                    )
+
+                # Trigger workflow
+                self.execution_id = await runner.trigger_workflow(
+                    webhook_path, payload
+                )
+                self.helper.update_action_state(
+                    {
+                        self.STATE_EXECUTION_ID: self.execution_id,
+                        self.STATE_WEBHOOK_PATH: webhook_path,
+                    }
+                )
 
             execution = await self._wait_for_execution(runner, poll_interval)
             self._record_execution(execution, webhook_path, workflow_name)
@@ -207,6 +226,26 @@ class RunAOWorkflow:
             self._record_failure(ex, webhook_path, workflow_name)
 
         await self._post_process()
+
+    # Keys of the action state kept in the persistence store
+    STATE_EXECUTION_ID = "ao_execution_id"
+    STATE_WEBHOOK_PATH = "ao_webhook_path"
+
+    def _previous_execution(self) -> Optional[dict]:
+        """Return the state of an execution triggered by an earlier run.
+
+        With persistence enabled the action stores the execution it
+        triggered. If ansible-rulebook restarts before that execution
+        finishes, the action runs again for the same event and finds the
+        stored state here, so that it resumes monitoring the execution
+        instead of triggering the workflow a second time.
+        """
+        persistent_info = self.helper.metadata.persistent_info
+        if not persistent_info or not persistent_info.a_priori:
+            return None
+        if not persistent_info.a_priori.get(self.STATE_EXECUTION_ID):
+            return None
+        return persistent_info.a_priori
 
     @staticmethod
     async def _lookup_webhook_path(
