@@ -1,0 +1,4 @@
+---
+collections:
+  - name: https://github.com/ansible/event-driven-ansible.git
+    type: git
