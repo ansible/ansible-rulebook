@@ -401,11 +401,23 @@ def _builtin_path(
 def process_controller_host_limit(
     job_args: dict,
     parent_hosts: list[str],
-) -> str:
+) -> Optional[str]:
+    """Resolve the Controller launch ``limit`` value.
+
+    Returns ``None`` when no explicit limit should be sent so Controller can
+    keep the Job Template default when Prompt on launch for Limit is enabled.
+    Ruleset-wide ``hosts: all`` is treated as no override.
+    """
     if "limit" in job_args:
         if isinstance(job_args["limit"], list):
-            return ",".join(job_args["limit"])
-        return str(job_args["limit"])
+            limit = ",".join(job_args["limit"])
+        else:
+            limit = str(job_args["limit"])
+        return limit if limit else None
+
+    # Event/meta hosts or other concrete limits; ignore bare ruleset "all"
+    if not parent_hosts or parent_hosts == ["all"]:
+        return None
     return ",".join(parent_hosts)
 
 
