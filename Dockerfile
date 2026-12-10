@@ -63,14 +63,15 @@ COPY . /tmp/ansible-rulebook
 
 # Extract the requirements of ansible-rulebook, replacing psycopg[binary] with psycopg & psycopg-c
 RUN python3.12 - > /output/requirements-rulebook.txt <<EOF
-import configparser
-cfg = configparser.ConfigParser()
-cfg.read("/tmp/ansible-rulebook/setup.cfg")
-reqs = [r for r in cfg.get("options", "install_requires").splitlines() if r]
+from pathlib import Path
+from tomllib import loads as parse_toml_from_string
+pyproject_toml_txt = Path("/tmp/ansible-rulebook/pyproject.toml").read_text()
+metadata = parse_toml_from_string(pyproject_toml_txt)["project"]
+reqs = metadata["dependencies"]
 for r in reqs:
-    if "psycopg[binary]" in r:
-        print(r.replace("psycopg[binary]", "psycopg"))
-        print(r.replace("psycopg[binary]", "psycopg-c"))
+    if "psycopg [binary]" in r:
+        print(r.replace("psycopg [binary]", "psycopg"))
+        print(r.replace("psycopg [binary]", "psycopg-c"))
     else:
         print(r)
 EOF
