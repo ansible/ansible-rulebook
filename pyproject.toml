@@ -1,6 +1,72 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm"]
+requires = ["setuptools >= 77.0.1", "setuptools_scm"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "ansible_rulebook"
+description = "Event driven automation for Ansible"
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Natural Language :: English",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+]
+keywords = [
+  "ansible_rulebook",
+]
+license = "Apache-2.0"
+license-files = [
+  "LICENSE",
+]
+readme = "README.rst"
+requires-python = ">= 3.10"
+dependencies = [
+  "aiohttp >= 3.9, < 4",
+  "aiohttp-retry >= 2.9, < 3",
+  "aiofiles >= 23, < 26",
+  "tenacity >= 9, < 10",
+  "pyparsing >= 3.0, < 4, != 3.3.3",
+  "jsonschema >= 4, < 5",
+  "jinja2 >= 3, < 4",
+  "dpath >= 2.1.4, < 3",
+  "janus >= 1, < 2",
+  "ansible-runner >= 2, < 3",
+  "websockets >= 15, < 15.1",
+  "drools_jpy == 0.4.1",
+  "watchdog >= 3, < 7",
+  "xxhash >= 3, < 4",
+  "pyyaml >= 6, < 7",
+  "psycopg [binary] >= 3, < 4",
+]
+dynamic = [
+  "version",
+]
+
+[project.urls]
+Homepage = "https://github.com/ansible/ansible-rulebook"
+
+[project.optional-dependencies]
+production = [
+  "psycopg [c] >= 3, < 4",
+]
+development = [
+  "psycopg [binary] >= 3, < 4",
+]
+
+[project.scripts]
+ansible-rulebook = "ansible_rulebook.cli:main"
+
+[tool.setuptools.packages.find]
+include = [
+  "ansible_rulebook",
+  "ansible_rulebook.*",
+]
 
 [tool.setuptools_scm]
 version_scheme = "release-branch-semver"
