@@ -5,7 +5,8 @@ requests
 ansible
 ansible-core~=2.16.0; python_version >= "3.11" and python_version < "3.12"
 ansible-core~=2.15.0; python_version < "3.11"
-ansible-core~=2.20.0; python_version >= "3.12"
+ansible-core~=2.20.0; python_version >= "3.12" and python_version < "3.15"
+ansible-core~=2.22.0; python_version >= "3.15"
 ansible-runner
 # cryptography 51 deprecated DSA and ansible-core still imports it at startup,
 # so every playbook run prints a warning that becomes two extra events and

@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: black
-        uses: psf/black@258e7dbf348bc23cb70b8cdf693481c04634ebcc # stable
+        uses: psf/black@d90b523343f036139c25bec90a5f3cc13945b33f # stable
         with:
           version: "22.12.0"
 
@@ -67,6 +67,9 @@ jobs:
           - "3.10"
           - "3.11"
           - "3.12"
+          - "3.13"
+          - "3.14"
+          - "3.15"
 
     steps:
       - name: Checkout
