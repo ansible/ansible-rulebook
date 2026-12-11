@@ -8,11 +8,6 @@ ansible-core~=2.15.0; python_version < "3.11"
 ansible-core~=2.20.0; python_version >= "3.12" and python_version < "3.15"
 ansible-core~=2.22.0; python_version >= "3.15"
 ansible-runner
-# cryptography 51 deprecated DSA and ansible-core still imports it at startup,
-# so every playbook run prints a warning that becomes two extra events and
-# breaks the tests that count events. Remove this cap once ansible-core has a
-# release with the fix: https://github.com/ansible/ansible/issues/88014
-cryptography<51
 pexpect
 jmespath
 
