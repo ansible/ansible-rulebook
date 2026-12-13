@@ -15,25 +15,49 @@ from ansible_rulebook.action.run_workflow_template import RunWorkflowTemplate
     ],
 )
 @pytest.mark.parametrize(
-    "input,expected",
+    "input,hosts,expected",
     [
-        pytest.param({"limit": "localhost"}, "localhost", id="single_host"),
+        pytest.param(
+            {"limit": "localhost"},
+            ["all"],
+            "localhost",
+            id="single_host",
+        ),
         pytest.param(
             {"limit": "localhost,localhost2"},
+            ["all"],
             "localhost,localhost2",
             id="multiple_hosts_str",
         ),
         pytest.param(
             {"limit": ["localhost", "localhost2"]},
+            ["all"],
             "localhost,localhost2",
             id="multiple_hosts",
         ),
-        pytest.param({}, "all", id="default"),
+        pytest.param(
+            {},
+            ["all"],
+            None,
+            id="default_all_omits_limit",
+        ),
+        pytest.param(
+            {},
+            ["web1", "web2"],
+            "web1,web2",
+            id="event_hosts_without_job_args_limit",
+        ),
+        pytest.param(
+            {"limit": ""},
+            ["all"],
+            None,
+            id="empty_string_limit_omitted",
+        ),
     ],
 )
 @pytest.mark.asyncio
 async def test_controller_custom_host_limit(
-    input, expected, template_class, base_metadata
+    input, hosts, expected, template_class, base_metadata
 ):
     """Test controller templates process the host limit in job_args."""
     action_args = {
@@ -48,9 +72,12 @@ async def test_controller_custom_host_limit(
     base_control = Control(
         queue=asyncio.Queue(),
         inventory="abc",
-        hosts=["all"],
+        hosts=hosts,
         variables={"a": 1},
         project_data_file="",
     )
     template = template_class(base_metadata, base_control, **action_args)
-    assert template.job_args["limit"] == expected
+    if expected is None:
+        assert "limit" not in template.job_args
+    else:
+        assert template.job_args["limit"] == expected
