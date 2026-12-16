@@ -22,9 +22,9 @@ RUN microdnf update --setopt=install_weak_deps=0 -y && \
       krb5-devel \
       libyaml \
       postgresql-devel \
-      python3.12 \
-      python3.12-devel \
-      python3.12-pip
+      python3.14 \
+      python3.14-devel \
+      python3.14-pip
 
 # Use /output as place where to save all the build artifacts, so they are
 # copied to the final phase at once
@@ -52,17 +52,17 @@ EOF
 
 # Build the wheels for the collection
 # (some may be already built by the previous step)
-RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-collection.txt
+RUN python3.14 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-collection.txt
 
 # Build the wheels for ansible-core
 # (some may be already built by the previous steps)
-RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} "ansible-core==${ANSIBLE_CORE_VER}"
+RUN python3.14 -m pip wheel ${PIP_BUILD_OPTS} "ansible-core==${ANSIBLE_CORE_VER}"
 
 # Import the current sources to be built
 COPY . /tmp/ansible-rulebook
 
 # Extract the requirements of ansible-rulebook, replacing psycopg[binary] with psycopg & psycopg-c
-RUN python3.12 - > /output/requirements-rulebook.txt <<EOF
+RUN python3.14 - > /output/requirements-rulebook.txt <<EOF
 import configparser
 cfg = configparser.ConfigParser()
 cfg.read("/tmp/ansible-rulebook/setup.cfg")
@@ -76,15 +76,15 @@ for r in reqs:
 EOF
 
 # Build the wheels for ansible-rulebook itself
-RUN python3.12 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-rulebook.txt
+RUN python3.14 -m pip wheel ${PIP_BUILD_OPTS} -r /output/requirements-rulebook.txt
 
 # Build the wheel of ansible-rulebook itself
 RUN cd /tmp/ansible-rulebook && \
-    python3.12 -m pip wheel --no-deps ${PIP_BUILD_OPTS} .
+    python3.14 -m pip wheel --no-deps ${PIP_BUILD_OPTS} .
 
 # Fetch the wanted ansible.eda collection, "installing" it
 # to the local output directory; for this we need to install ansible-core
-RUN python3.12 -m pip install --no-cache-dir --no-index --find-links /output/wheels ansible-core
+RUN python3.14 -m pip install --no-cache-dir --no-index --find-links /output/wheels ansible-core
 RUN ansible-galaxy collection install -p /output/collections "${DEVEL_COLLECTION_REPO}"
 
 # LAST PHASE: assemble the final image
@@ -100,8 +100,8 @@ RUN microdnf update --setopt=install_weak_deps=0 -y && \
       krb5-libs \
       libpq \
       libyaml \
-      python3.12 \
-      python3.12-pip && \
+      python3.14 \
+      python3.14-pip && \
     microdnf clean all && \
     rm -rf /var/cache/yum
 
@@ -117,13 +117,13 @@ COPY --from=builder /output /tmp/output
 # - copy the installed ansible.eda collection in the right place
 # - set a "pip3" compatibility symlink
 # - cleanup bits & caches
-RUN python3.12 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels -r /tmp/output/requirements-rulebook.txt && \
-    python3.12 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels -r /tmp/output/requirements-collection.txt && \
-    python3.12 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels ansible-core && \
-    python3.12 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels --no-deps ansible_rulebook && \
+RUN python3.14 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels -r /tmp/output/requirements-rulebook.txt && \
+    python3.14 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels -r /tmp/output/requirements-collection.txt && \
+    python3.14 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels ansible-core && \
+    python3.14 -m pip install --no-cache-dir --no-index --find-links /tmp/output/wheels --no-deps ansible_rulebook && \
     mkdir -p /usr/share/ansible/ && \
     cp -r /tmp/output/collections /usr/share/ansible/collections && \
-    ln -s ./pip3.12 /usr/bin/pip3 && \
+    ln -s ./pip3.14 /usr/bin/pip3 && \
     rm -rf /tmp/* /root/.cache
 
 USER $USER_ID
