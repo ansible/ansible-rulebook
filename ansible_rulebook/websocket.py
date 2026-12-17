@@ -14,6 +14,7 @@
 
 import asyncio
 import base64
+import errno
 import json
 import logging
 import os
@@ -133,7 +134,10 @@ async def _connect_websocket(
                 logger.warning(f"websocket aborted by {type(e)}: {e}")
                 raise
         except OSError as e:
-            if "[Errno 61]" in str(e):
+            # ECONNREFUSED differs per platform
+            if isinstance(e, ConnectionRefusedError) or (
+                f"[Errno {errno.ECONNREFUSED}]" in str(e)
+            ):
                 # if connection cannot be established, retry later
                 backoff_delay = await _wait_before_retry(backoff_delay)
             else:

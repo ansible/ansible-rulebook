@@ -148,6 +148,58 @@ async def test_websocket_messages(test_retry):
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
+async def test_websocket_server_starts_after_ansible_rulebook():
+    """
+    Verify that ansible-rulebook retries a refused websocket
+    connection and sends its event log once the server is up.
+    """
+    # variables
+    host = "127.0.0.1"
+    endpoint = "/api/ws2"
+    proc_id = "42"
+    port = utils.get_safe_port()
+    rulebook = (
+        utils.BASE_DATA_PATH / "rulebooks/websockets/test_websocket_range.yml"
+    )
+    websocket_address = f"ws://{host}:{port}{endpoint}"
+    cmd = utils.Command(
+        rulebook=rulebook,
+        websocket=websocket_address,
+        proc_id=proc_id,
+        heartbeat=2,
+    )
+
+    # nothing listens on the port yet
+    LOGGER.info(f"Running command: {cmd}")
+    proc = await asyncio.create_subprocess_shell(
+        str(cmd),
+        cwd=utils.BASE_DATA_PATH,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    await asyncio.sleep(2)
+    assert proc.returncode is None, "ansible-rulebook gave up before retrying"
+
+    queue = asyncio.Queue()
+    handler = partial(utils.msg_handler, queue=queue)
+    async with ws_server.serve(handler, host, port):
+        await asyncio.wait_for(proc.wait(), timeout=DEFAULT_TIMEOUT)
+    assert proc.returncode == 0
+
+    messages = []
+    while not queue.empty():
+        data = await queue.get()
+        assert data["path"] == endpoint
+        messages.append(data["payload"])
+
+    stats = [msg["stats"] for msg in messages if msg["type"] == "SessionStats"]
+    assert stats, "no SessionStats reached the websocket server"
+    assert stats[-1]["eventsProcessed"] == 2000
+    assert stats[-1]["rulesTriggered"] == 1
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
 @pytest.mark.parametrize("verbosity", [1, 2])
 async def test_worker_startup_output(verbosity):
     """
