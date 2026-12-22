@@ -326,7 +326,7 @@ async def test_send_event_log_to_websocket_1011_retries_and_recovers(
 async def test_send_event_log_to_websocket_retries_refused_connection(
     socket_mock: AsyncMock, wait_mock: AsyncMock, connect_error
 ):
-    """A refused connection is retried on any platform."""
+    """A refused connection is retried, as a single or combined error."""
     prepare_settings()
     queue = asyncio.Queue()
     queue.put_nowait({"a": 1})
