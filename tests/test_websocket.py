@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -303,3 +304,64 @@ async def test_send_event_log_to_websocket_1011_retries_and_recovers(
     assert len(data_sent) == 2
     assert data_sent[0] == {"a": 1}
     assert data_sent[1] == {"b": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "connect_error",
+    [
+        ConnectionRefusedError(
+            errno.ECONNREFUSED, "Connect call failed ('127.0.0.1', 8765)"
+        ),
+        OSError(
+            f"Multiple exceptions: [Errno {errno.ECONNREFUSED}] Connect call "
+            "failed ('::1', 8765, 0, 0), "
+            f"[Errno {errno.ECONNREFUSED}] Connect call failed "
+            "('127.0.0.1', 8765)"
+        ),
+    ],
+)
+@mock.patch("ansible_rulebook.websocket._wait_before_retry")
+@mock.patch("ansible_rulebook.websocket.websockets.connect")
+async def test_send_event_log_to_websocket_retries_refused_connection(
+    socket_mock: AsyncMock, wait_mock: AsyncMock, connect_error
+):
+    """A refused connection is retried, as a single or combined error."""
+    prepare_settings()
+    queue = asyncio.Queue()
+    queue.put_nowait({"a": 1})
+    queue.put_nowait(dict(type="Exit"))
+
+    data_sent = []
+
+    mock_object = AsyncMock()
+    mock_object.__aenter__.return_value = mock_object
+    mock_object.send.side_effect = lambda payload: data_sent.append(
+        json.loads(payload)
+    )
+    socket_mock.side_effect = [connect_error, mock_object]
+
+    await send_event_log_to_websocket(queue)
+
+    assert wait_mock.await_count == 1
+    assert data_sent == [{"a": 1}]
+
+
+@pytest.mark.asyncio
+@mock.patch("ansible_rulebook.websocket._wait_before_retry")
+@mock.patch("ansible_rulebook.websocket.websockets.connect")
+async def test_send_event_log_to_websocket_aborts_on_other_os_error(
+    socket_mock: AsyncMock, wait_mock: AsyncMock
+):
+    """An OSError that is not a refused connection is not retried."""
+    prepare_settings()
+    queue = asyncio.Queue()
+    queue.put_nowait(dict(type="Exit"))
+
+    socket_mock.side_effect = OSError(
+        errno.EHOSTUNREACH, "Connect call failed ('10.0.0.1', 443)"
+    )
+
+    with pytest.raises(OSError):
+        await send_event_log_to_websocket(queue)
+    wait_mock.assert_not_awaited()
