@@ -47,8 +47,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 @pytest.mark.asyncio
-async def test_generate_rules():
-    os.chdir(HERE)
+async def test_generate_rules(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     with open("rules/rules.yml") as f:
         data = yaml.safe_load(f.read())
     with open("playbooks/inventory.yml") as f:
@@ -72,8 +72,10 @@ async def test_generate_rules():
 
 
 @pytest.mark.asyncio
-async def test_generate_rules_multiple_conditions_any():
-    os.chdir(HERE)
+async def test_generate_rules_multiple_conditions_any(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     with open("rules/rules_with_multiple_conditions.yml") as f:
         data = yaml.safe_load(f.read())
     with open("playbooks/inventory.yml") as f:
@@ -100,8 +102,10 @@ async def test_generate_rules_multiple_conditions_any():
 
 
 @pytest.mark.asyncio
-async def test_generate_rules_multiple_conditions_all():
-    os.chdir(HERE)
+async def test_generate_rules_multiple_conditions_all(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     with open("rules/rules_with_multiple_conditions2.yml") as f:
         data = yaml.safe_load(f.read())
     with open("playbooks/inventory.yml") as f:
@@ -126,8 +130,10 @@ async def test_generate_rules_multiple_conditions_all():
 
 
 @pytest.mark.asyncio
-async def test_generate_rules_multiple_conditions_all_3():
-    os.chdir(HERE)
+async def test_generate_rules_multiple_conditions_all_3(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     with open("rules/rules_with_multiple_conditions3.yml") as f:
         data = yaml.safe_load(f.read())
     with open("playbooks/inventory.yml") as f:
@@ -154,8 +160,8 @@ async def test_generate_rules_multiple_conditions_all_3():
 
 
 @pytest.mark.asyncio
-async def test_duplicate_ruleset_names():
-    os.chdir(HERE)
+async def test_duplicate_ruleset_names(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     with open("rules/test_duplicate_ruleset_names.yml") as f:
         data = yaml.safe_load(f.read())
 
@@ -169,8 +175,8 @@ async def test_duplicate_ruleset_names():
 
 
 @pytest.mark.asyncio
-async def test_blank_ruleset_names():
-    os.chdir(HERE)
+async def test_blank_ruleset_names(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     with open("rules/test_blank_ruleset_name.yml") as f:
         data = yaml.safe_load(f.read())
 
@@ -181,8 +187,8 @@ async def test_blank_ruleset_names():
 
 
 @pytest.mark.asyncio
-async def test_missing_ruleset_names():
-    os.chdir(HERE)
+async def test_missing_ruleset_names(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     with open("rules/test_missing_ruleset_name.yml") as f:
         data = yaml.safe_load(f.read())
 
@@ -193,8 +199,10 @@ async def test_missing_ruleset_names():
 
 
 @pytest.mark.asyncio
-async def test_rule_name_substitution_duplicates():
-    os.chdir(HERE)
+async def test_rule_name_substitution_duplicates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     variables = {"custom": {"name1": "fred", "name2": "fred"}}
     with open("rules/rule_names_with_substitution.yml") as f:
         data = yaml.safe_load(f.read())
@@ -204,8 +212,10 @@ async def test_rule_name_substitution_duplicates():
 
 
 @pytest.mark.asyncio
-async def test_rule_name_substitution_empty():
-    os.chdir(HERE)
+async def test_rule_name_substitution_empty(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     variables = {"custom": {"name1": "", "name2": "fred"}}
     with open("rules/rule_names_with_substitution.yml") as f:
         data = yaml.safe_load(f.read())
@@ -215,8 +225,10 @@ async def test_rule_name_substitution_empty():
 
 
 @pytest.mark.asyncio
-async def test_rule_name_substitution_missing():
-    os.chdir(HERE)
+async def test_rule_name_substitution_missing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.chdir(HERE)
     variables = {"custom": {"name2": "fred"}}
     with open("rules/rule_names_with_substitution.yml") as f:
         data = yaml.safe_load(f.read())
@@ -226,8 +238,8 @@ async def test_rule_name_substitution_missing():
 
 
 @pytest.mark.asyncio
-async def test_rule_name_substitution():
-    os.chdir(HERE)
+async def test_rule_name_substitution(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     variables = {"custom": {"name1": "barney", "name2": "fred"}}
     with open("rules/rule_names_with_substitution.yml") as f:
         data = yaml.safe_load(f.read())
