@@ -92,9 +92,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
     ],
 )
 @pytest.mark.asyncio
-async def test_request_workload(file_contents, checks, single):
+async def test_request_workload(
+    file_contents, checks, single, monkeypatch: pytest.MonkeyPatch
+):
     prepare_settings()
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     controller_url = "https://www.example.com"
     controller_token = "abc"
     controller_ssl_verify = "no"
@@ -157,7 +159,9 @@ async def test_request_workload(file_contents, checks, single):
 
 
 @pytest.mark.asyncio
-async def test_request_workload_jinja_rule_names():
+async def test_request_workload_jinja_rule_names(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """Verify Jinja2 substitution works in rule names via worker mode.
 
     Previously, parse_rule_sets was called before ExtraVars were
@@ -165,7 +169,7 @@ async def test_request_workload_jinja_rule_names():
     UndefinedError.
     """
     prepare_settings()
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     test_data = []
     test_data.append(
         dict2json(
