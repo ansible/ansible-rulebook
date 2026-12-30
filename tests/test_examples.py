@@ -38,7 +38,7 @@ from .test_engine import HERE, get_queue_item, load_rulebook, validate_events
 
 @pytest.fixture(autouse=True)
 def _chdir_here(monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.chdir(HERE)
+    monkeypatch.chdir(HERE)
 
 
 DUMMY_UUID = "eb7de03f-6f8f-4943-b69e-3c90db346edf"
