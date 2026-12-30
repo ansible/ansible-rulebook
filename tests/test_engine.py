@@ -48,9 +48,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DUMMY_UUID = "eb7de03f-6f8f-4943-b69e-3c90db346edf"
 
 
+@pytest.fixture(autouse=True)
+def _chdir_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(HERE)
+
+
 def load_rulebook(rules_file):
-    os.chdir(HERE)
-    with open(rules_file) as f:
+    with open(os.path.join(HERE, rules_file)) as f:
         data = yaml.safe_load(f.read())
 
     Validate.rulebook(data)
@@ -141,7 +145,6 @@ test_data = [
 )
 @pytest.mark.asyncio
 async def test_start_source(source_name, filter_name, shutdown_message):
-    os.chdir(HERE)
     meta = {
         "source": {"name": source_name, "type": source_name},
         "received_at": "2023-03-23T11:11:11Z",
@@ -204,7 +207,6 @@ test_data = [
 async def test_start_source_exceptions(
     source_name, filter_name, source_dir, ex, expected_message
 ):
-    os.chdir(HERE)
 
     queue = asyncio.Queue()
     with pytest.raises(ex) as ex_info:
@@ -237,7 +239,6 @@ test_data = [
 async def test_start_source_with_args(
     source_name, filter_name, source_dir, args
 ):
-    os.chdir(HERE)
 
     queue = asyncio.Queue()
     task = asyncio.create_task(
