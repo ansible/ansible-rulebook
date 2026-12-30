@@ -33,7 +33,13 @@ from ansible_rulebook.job_template_runner import job_template_runner
 from ansible_rulebook.messages import Shutdown
 from ansible_rulebook.util import MASKED_STRING
 
-from .test_engine import get_queue_item, load_rulebook, validate_events
+from .test_engine import HERE, get_queue_item, load_rulebook, validate_events
+
+
+@pytest.fixture(autouse=True)
+def _chdir_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(HERE)
+
 
 DUMMY_UUID = "eb7de03f-6f8f-4943-b69e-3c90db346edf"
 

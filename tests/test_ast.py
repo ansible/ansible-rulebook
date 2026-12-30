@@ -632,9 +632,9 @@ def test_null_type():
         "test_simple.yml",
     ],
 )
-def test_generate_dict_ruleset(rulebook):
+def test_generate_dict_ruleset(rulebook, monkeypatch: pytest.MonkeyPatch):
 
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     with open(os.path.join("rules", rulebook)) as f:
         data = yaml.safe_load(f.read())
 

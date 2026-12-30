@@ -46,8 +46,8 @@ def test_validate_action(
         validate_actions(startup_args)
 
 
-def test_load_vars():
-    os.chdir(HERE)
+def test_load_vars(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     parser = get_parser()
     cmdline_args = parser.parse_args(
         [
@@ -82,8 +82,8 @@ def test_load_vars_missing_key():
         load_vars(cmdline_args)
 
 
-def test_load_rulebook():
-    os.chdir(HERE)
+def test_load_rulebook(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     parser = get_parser()
     cmdline_args = parser.parse_args(["-r", "./data/rulebook.yml"])
     ruleset = load_rulebook(cmdline_args)[0]
@@ -122,8 +122,8 @@ async def test_spawn_sources(create_ruleset):
 
 
 @pytest.mark.asyncio
-async def test_run(create_ruleset):
-    os.chdir(HERE)
+async def test_run(create_ruleset, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     parser = get_parser()
     cmdline_args = parser.parse_args(
         ["-r", "./data/rulebook.yml", "-i", "./playbooks/inventory.yml"]
@@ -139,8 +139,10 @@ async def test_run(create_ruleset):
 
 
 @pytest.mark.asyncio
-async def test_run_with_websocket(create_ruleset):
-    os.chdir(HERE)
+async def test_run_with_websocket(
+    create_ruleset, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(HERE)
     rulesets = [create_ruleset()]
     parser = get_parser()
     cmdline_args = parser.parse_args(
@@ -173,8 +175,10 @@ async def test_run_with_websocket(create_ruleset):
 
 
 @pytest.mark.asyncio
-async def test_failed_run_with_websocket(create_ruleset):
-    os.chdir(HERE)
+async def test_failed_run_with_websocket(
+    create_ruleset, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(HERE)
     parser = get_parser()
     cmdline_args = parser.parse_args(
         ["-r", "./data/rulebook.yml", "-W", "fake", "--id", "1", "-w"]

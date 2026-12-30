@@ -54,8 +54,10 @@ def encrypt_world():
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def test_decrypt(encrypt_hello, encrypt_world):
-    os.chdir(HERE)
+def test_decrypt(
+    encrypt_hello, encrypt_world, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(HERE)
     passwords = [
         {"type": "VaultPassword", "label": "label1", "password": "pass2"}
     ]
@@ -70,8 +72,10 @@ def test_decrypt(encrypt_hello, encrypt_world):
         myvault.close()
 
 
-def test_decrypt_vault_id(encrypt_hello, encrypt_world):
-    os.chdir(HERE)
+def test_decrypt_vault_id(
+    encrypt_hello, encrypt_world, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(HERE)
     passwords = [
         {"type": "VaultPassword", "label": "label1", "password": "pass2"}
     ]
@@ -88,8 +92,8 @@ def test_decrypt_vault_id(encrypt_hello, encrypt_world):
         assert not os.path.exists(myvault.tempfiles[0].name)
 
 
-def test_decrypt_error(encrypt_world):
-    os.chdir(HERE)
+def test_decrypt_error(encrypt_world, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(HERE)
     myvault = Vault(password_file="./pass1.txt")
     try:
         with pytest.raises(VaultDecryptException):
@@ -121,9 +125,9 @@ def _vault_encrypt(plaintext: str, password_file: str) -> str:
 
 
 @pytest.mark.parametrize("size", [100, 1024, 2048, 4096, 5120, 8192])
-def test_decrypt_various_payload_sizes(size):
+def test_decrypt_various_payload_sizes(size, monkeypatch: pytest.MonkeyPatch):
     """Verify decryption works for payloads of various sizes."""
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     random.seed(size)
     plaintext = "".join(
         random.choices(string.ascii_letters + string.digits, k=size)
@@ -139,9 +143,9 @@ def test_decrypt_various_payload_sizes(size):
         myvault.close()
 
 
-def test_decrypt_multiline_payload():
+def test_decrypt_multiline_payload(monkeypatch: pytest.MonkeyPatch):
     """Verify decryption of a multiline plaintext value."""
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     multiline_text = "line1\nline2\nline3\nfinal"
     vault_text = _vault_encrypt(multiline_text, "./pass1.txt")
 
@@ -153,9 +157,9 @@ def test_decrypt_multiline_payload():
         myvault.close()
 
 
-def test_decrypt_whitespace_preserved():
+def test_decrypt_whitespace_preserved(monkeypatch: pytest.MonkeyPatch):
     """Verify leading and trailing whitespace is preserved after decryption."""
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     plaintext = "  hello world  "
     vault_text = _vault_encrypt(plaintext, "./pass1.txt")
 
@@ -174,9 +178,9 @@ def test_decrypt_no_vault_secrets():
         myvault.decrypt("$ANSIBLE_VAULT;1.1;AES256\nabc123")
 
 
-def test_decrypt_ask_pass(encrypt_hello):
+def test_decrypt_ask_pass(encrypt_hello, monkeypatch: pytest.MonkeyPatch):
     """Verify ask_pass writes password to a temp file."""
-    os.chdir(HERE)
+    monkeypatch.chdir(HERE)
     with patch("ansible_rulebook.vault.getpass.getpass", return_value="pass1"):
         myvault = Vault(ask_pass=True)
 
