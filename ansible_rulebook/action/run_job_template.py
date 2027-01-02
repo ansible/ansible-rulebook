@@ -55,10 +55,12 @@ class RunJobTemplate:
         self.organization = self.action_args["organization"]
         self.job_id = str(uuid.uuid4())
         self.job_args = self.action_args.get("job_args", {})
-        self.job_args["limit"] = process_controller_host_limit(
+        limit = process_controller_host_limit(
             self.job_args,
             self.helper.control.hosts,
         )
+        if limit is not None:
+            self.job_args["limit"] = limit
         self.controller_job = {}
         self.display = terminal.Display()
 
